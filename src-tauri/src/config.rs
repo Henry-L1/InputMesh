@@ -457,8 +457,7 @@ fn set_private_permissions(path: &Path) -> io::Result<()> {
     if status.success() {
         Ok(())
     } else {
-        Err(io::Error::new(
-            io::ErrorKind::Other,
+        Err(io::Error::other(
             "icacls could not restrict the configuration file",
         ))
     }
