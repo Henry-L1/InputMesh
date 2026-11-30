@@ -35,7 +35,11 @@ const PORT_SEARCH_ATTEMPTS: u16 = 16;
 const MAX_ACTIVE_CONNECTIONS: usize = 64;
 /// How many inbound connections one address may open inside
 /// [`CONNECTION_RATE_WINDOW`].
-const MAX_CONNECTIONS_PER_ADDRESS: usize = 12;
+///
+/// A healthy peer connects once and stays connected, so the budget is set
+/// well above that. It only exists to stop a peer that keeps reconnecting,
+/// either because it is broken or because it is hostile.
+const MAX_CONNECTIONS_PER_ADDRESS: usize = 20;
 /// Length of the sliding window used by the per-address connection limit.
 const CONNECTION_RATE_WINDOW: Duration = Duration::from_secs(60);
 /// Upper bound on the number of addresses tracked by the rate limiter, so a
