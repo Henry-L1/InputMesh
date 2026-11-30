@@ -4,7 +4,9 @@
 //! treated as a secret. [`AppConfig::save_atomic`] writes through a temporary
 //! file in the destination directory, synchronizes it, and then renames it over
 //! the destination. On Unix, newly created and final files are restricted to
-//! mode `0600` (subject only to the process umask making them stricter).
+//! mode `0600` (subject only to the process umask making them stricter). On
+//! Windows the file receives an access control list that grants the current
+//! account full control and drops inherited entries.
 
 use std::{
     collections::HashSet,
@@ -433,9 +435,63 @@ fn set_private_permissions(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))
 }
 
-#[cfg(not(unix))]
+/// Restricts the configuration file to the current Windows account.
+///
+/// The file holds the Noise static private key. Unix expresses that with mode
+/// `0600`; on Windows the equivalent is an explicit access control list that
+/// drops inherited entries and grants full control to the current user only.
+///
+/// The call is best effort: if `whoami` or `icacls` is unavailable the file
+/// keeps its inherited permissions, which are still limited to the user
+/// profile directory that holds it.
+#[cfg(target_os = "windows")]
+fn set_private_permissions(path: &Path) -> io::Result<()> {
+    let Some(user) = current_windows_user() else {
+        return Ok(());
+    };
+    let status = std::process::Command::new("icacls")
+        .args(windows_acl_arguments(path, &user))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Other,
+            "icacls could not restrict the configuration file",
+        ))
+    }
+}
+
+#[cfg(not(any(unix, target_os = "windows")))]
 fn set_private_permissions(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Builds the `icacls` arguments that limit `path` to `user`.
+///
+/// Kept separate from the process call so the argument list can be unit
+/// tested on every platform.
+#[cfg(any(target_os = "windows", test))]
+fn windows_acl_arguments(path: &Path, user: &str) -> Vec<String> {
+    vec![
+        path.to_string_lossy().into_owned(),
+        "/inheritance:r".to_string(),
+        "/grant:r".to_string(),
+        format!("{user}:(F)"),
+    ]
+}
+
+/// Returns the account name of the current user, for example `DOMAIN\user`.
+#[cfg(target_os = "windows")]
+fn current_windows_user() -> Option<String> {
+    let output = std::process::Command::new("whoami").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let user = String::from_utf8(output.stdout).ok()?.trim().to_string();
+    (!user.is_empty()).then_some(user)
 }
 
 fn sync_directory_best_effort(path: &Path) {
@@ -701,5 +757,20 @@ mod tests {
         valid_config().save_atomic(&path).unwrap();
         let mode = fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn windows_acl_arguments_drop_inheritance_and_grant_the_owner() {
+        let arguments =
+            windows_acl_arguments(Path::new("C:/config/inputmesh.json"), "DOMAIN\\user");
+        assert_eq!(
+            arguments,
+            vec![
+                "C:/config/inputmesh.json".to_string(),
+                "/inheritance:r".to_string(),
+                "/grant:r".to_string(),
+                "DOMAIN\\user:(F)".to_string(),
+            ]
+        );
     }
 }

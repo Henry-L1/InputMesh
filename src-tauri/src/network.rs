@@ -2,7 +2,7 @@ use std::{
     cmp::Reverse,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use dashmap::{DashMap, DashSet};
@@ -33,6 +33,14 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const OUTBOUND_QUEUE_CAPACITY: usize = 512;
 const PORT_SEARCH_ATTEMPTS: u16 = 16;
 const MAX_ACTIVE_CONNECTIONS: usize = 64;
+/// How many inbound connections one address may open inside
+/// [`CONNECTION_RATE_WINDOW`].
+const MAX_CONNECTIONS_PER_ADDRESS: usize = 12;
+/// Length of the sliding window used by the per-address connection limit.
+const CONNECTION_RATE_WINDOW: Duration = Duration::from_secs(60);
+/// Upper bound on the number of addresses tracked by the rate limiter, so a
+/// flood of distinct source addresses cannot grow the map without limit.
+const MAX_TRACKED_ADDRESSES: usize = 512;
 
 #[derive(Debug, Clone)]
 pub struct LocalNode {
@@ -139,6 +147,10 @@ impl NetworkService {
         let dialing = Arc::new(DashSet::new());
         let known_records = Arc::new(DashMap::new());
         let connection_limit = Arc::new(Semaphore::new(MAX_ACTIVE_CONNECTIONS));
+        let rate_limiter = Arc::new(ConnectionRateLimiter::new(
+            CONNECTION_RATE_WINDOW,
+            MAX_CONNECTIONS_PER_ADDRESS,
+        ));
 
         let (discovery_tx, mut discovery_rx) = mpsc::unbounded_channel();
         let discovery = DiscoveryHandle::start(
@@ -157,6 +169,7 @@ impl NetworkService {
         let listener_connections = connections.clone();
         let listener_shutdown = shutdown_rx.clone();
         let listener_limit = connection_limit.clone();
+        let listener_rate_limiter = rate_limiter.clone();
         tasks.push(tokio::spawn(async move {
             run_listener(
                 listener,
@@ -165,6 +178,7 @@ impl NetworkService {
                 listener_events,
                 listener_shutdown,
                 listener_limit,
+                listener_rate_limiter,
             )
             .await;
         }));
@@ -344,7 +358,10 @@ async fn run_listener(
     events: mpsc::UnboundedSender<NetworkEvent>,
     mut shutdown: watch::Receiver<bool>,
     connection_limit: Arc<Semaphore>,
+    rate_limiter: Arc<ConnectionRateLimiter>,
 ) {
+    let mut prune_interval = tokio::time::interval(CONNECTION_RATE_WINDOW);
+    prune_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             changed = shutdown.changed() => {
@@ -354,6 +371,13 @@ async fn run_listener(
             }
             accepted = listener.accept() => match accepted {
                 Ok((stream, address)) => {
+                    if !rate_limiter.allow(address.ip()) {
+                        tracing::warn!(
+                            %address,
+                            "too many connections from this address; dropping inbound peer"
+                        );
+                        continue;
+                    }
                     let Ok(permit) = connection_limit.clone().try_acquire_owned() else {
                         tracing::warn!(%address, "connection limit reached; dropping inbound peer");
                         continue;
@@ -371,7 +395,70 @@ async fn run_listener(
                     let _ = events.send(NetworkEvent::Error(format!("TCP accept failed: {error}")));
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
+            },
+            prune_tick = prune_interval.tick() => {
+                let _ = prune_tick;
+                rate_limiter.prune();
             }
+        }
+    }
+}
+
+/// Limits how often a single network address may start a new connection.
+///
+/// The Noise handshake itself is unauthenticated, so without this limit any
+/// device on the local network could keep the listener busy by reconnecting.
+/// Addresses are tracked in a sliding window and forgotten once the window
+/// has passed.
+#[derive(Debug)]
+struct ConnectionRateLimiter {
+    window: Duration,
+    limit: usize,
+    attempts: DashMap<IpAddr, Vec<Instant>>,
+}
+
+impl ConnectionRateLimiter {
+    fn new(window: Duration, limit: usize) -> Self {
+        Self {
+            window,
+            limit,
+            attempts: DashMap::new(),
+        }
+    }
+
+    /// Records an attempt and reports whether it is allowed to continue.
+    fn allow(&self, address: IpAddr) -> bool {
+        let now = Instant::now();
+        let mut attempts = self.attempts.entry(address).or_default();
+        attempts.retain(|started| now.duration_since(*started) < self.window);
+        if attempts.len() >= self.limit {
+            return false;
+        }
+        attempts.push(now);
+        true
+    }
+
+    /// Drops addresses that have been idle for a full window.
+    fn prune(&self) {
+        let now = Instant::now();
+        self.attempts.retain(|_, attempts| {
+            attempts.retain(|started| now.duration_since(*started) < self.window);
+            !attempts.is_empty()
+        });
+        if self.attempts.len() <= MAX_TRACKED_ADDRESSES {
+            return;
+        }
+        // Drop the least recently active addresses so that a flood of
+        // distinct sources cannot grow the map without limit.
+        let mut entries: Vec<(IpAddr, Option<Instant>)> = self
+            .attempts
+            .iter()
+            .map(|entry| (*entry.key(), entry.value().last().copied()))
+            .collect();
+        entries.sort_by_key(|(_, latest)| *latest);
+        let excess = self.attempts.len() - MAX_TRACKED_ADDRESSES;
+        for (address, _) in entries.into_iter().take(excess) {
+            self.attempts.remove(&address);
         }
     }
 }
@@ -757,8 +844,9 @@ fn unix_millis() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{preferred_addresses, shared_prefix_len};
+    use super::{ConnectionRateLimiter, preferred_addresses, shared_prefix_len};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::time::Duration;
     use tokio::net::{TcpListener, TcpStream};
 
     #[test]
@@ -796,5 +884,17 @@ mod tests {
         let peer_vpn = IpAddr::V4(Ipv4Addr::new(172, 28, 76, 142));
 
         assert!(shared_prefix_len(local_lan, peer_lan) > shared_prefix_len(local_vpn, peer_vpn));
+    }
+
+    #[test]
+    fn the_rate_limiter_stops_one_address_from_flooding_the_listener() {
+        let limiter = ConnectionRateLimiter::new(Duration::from_secs(60), 3);
+        let address = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
+        let other = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 21));
+        assert!(limiter.allow(address));
+        assert!(limiter.allow(address));
+        assert!(limiter.allow(address));
+        assert!(!limiter.allow(address));
+        assert!(limiter.allow(other));
     }
 }
