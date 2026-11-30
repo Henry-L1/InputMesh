@@ -325,16 +325,16 @@ impl AppCore {
             self.reset_control_to_local();
         }
         self.input.set_enabled(enabled);
-        let mut next_config = self.config.read().clone();
-        next_config.sharing_enabled = enabled;
-        if let Err(error) = next_config.save_atomic(&self.config_path) {
+        if let Err(error) = self.update_config(|config| {
+            config.sharing_enabled = enabled;
+            Ok(())
+        }) {
             if enabled {
                 self.input.set_enabled(false);
             }
             self.update_snapshot(|snapshot| snapshot.sharing_enabled = false);
             return Err(error.to_string());
         }
-        *self.config.write() = next_config;
         self.update_snapshot(|snapshot| snapshot.sharing_enabled = enabled);
         self.add_log(
             LogLevel::Info,
@@ -400,13 +400,16 @@ impl AppCore {
 
     pub fn update_settings(&self, settings: SharingSettings) -> Result<AppSnapshot, String> {
         validate_settings(&settings)?;
-        let mut next_config = self.config.read().clone();
-        next_config.settings = settings.clone();
-        next_config
-            .save_atomic(&self.config_path)
-            .map_err(|error| error.to_string())?;
-        *self.config.write() = next_config;
-        self.update_snapshot(|snapshot| snapshot.settings = settings);
+        // `launch_at_login` is not implemented yet: the toggle is disabled in
+        // the user interface, so the stored value is preserved instead of
+        // recording a preference that would have no effect.
+        let mut next = settings.clone();
+        next.launch_at_login = self.config.read().settings.launch_at_login;
+        self.update_config(|config| {
+            config.settings = next.clone();
+            Ok(())
+        })?;
+        self.update_snapshot(|snapshot| snapshot.settings = next);
         Ok(self.snapshot())
     }
 
@@ -437,8 +440,10 @@ impl AppCore {
             last_seen_at: Some(unix_millis()),
             last_known_address: peer.address.clone(),
         };
-        self.config.write().upsert_trusted_peer(trusted);
-        self.persist_config()?;
+        self.update_config(|config| {
+            config.upsert_trusted_peer(trusted);
+            Ok(())
+        })?;
         let remote_request_id = if let Some(current) = self.pair_sessions.write().get_mut(&peer_id)
         {
             current.local_approved = true;
@@ -466,8 +471,10 @@ impl AppCore {
                 })),
             );
         }
-        self.config.write().remove_trusted_peer(peer_id);
-        self.persist_config()?;
+        self.update_config(|config| {
+            config.remove_trusted_peer(peer_id);
+            Ok(())
+        })?;
         self.update_peer(peer_id, |peer| {
             peer.status = PeerStatus::Offline;
             peer.pairing_code = None;
@@ -711,8 +718,10 @@ impl AppCore {
                     LogLevel::Warning,
                     reject.reason.unwrap_or_else(|| "远端拒绝配对".into()),
                 );
-                self.config.write().remove_trusted_peer(peer_id);
-                if let Err(error) = self.persist_config() {
+                if let Err(error) = self.update_config(|config| {
+                    config.remove_trusted_peer(peer_id);
+                    Ok(())
+                }) {
                     self.add_log(LogLevel::Error, format!("取消设备信任时保存失败：{error}"));
                 }
                 if let Some(network) = self.network.lock().as_ref() {
@@ -1150,6 +1159,8 @@ impl AppCore {
                 native
             }
             InputEvent::Key(key) => {
+                // Only the USB HID namespace is exchanged today. The Windows
+                // namespace is reserved and is ignored on purpose.
                 let CanonicalKeyCode::Hid(code) = key.code else {
                     return;
                 };
@@ -1763,13 +1774,27 @@ impl AppCore {
         });
     }
 
-    fn on_emergency_release(&self) {
+    fn on_emergency_release(self: &Arc<Self>) {
         let lease_id = self.control.lock().lease_id.clone();
         self.broadcast(WireMessage::new(Message::ControlRelease(
             crate::protocol::ControlRelease { lease_id },
         )));
         self.reset_control_to_local();
-        self.config.write().sharing_enabled = false;
+        // The emergency shortcut is handled inside the operating system input
+        // tap. The in-memory state changes immediately and the file is written
+        // on a background thread so the tap stays responsive.
+        {
+            let mut config = self.config.write();
+            config.sharing_enabled = false;
+        }
+        let core = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("inputmesh-config-save".into())
+            .spawn(move || {
+                if let Err(error) = core.persist_current_config() {
+                    tracing::warn!(%error, "could not persist the disabled sharing state");
+                }
+            });
         self.update_snapshot(|snapshot| snapshot.sharing_enabled = false);
         self.add_log(LogLevel::Warning, "已通过 Ctrl + Alt + Esc 紧急释放键鼠");
     }
@@ -2031,19 +2056,16 @@ impl AppCore {
     fn commit_topology(&self, topology: ScreenTopology) -> Result<(), String> {
         let screens = canonical_screens(topology.screens());
         let current_placements = topology.placements();
-        let mut next_config = self.config.read().clone();
-        next_config.screen_layout.retain(|saved| {
-            !current_placements.iter().any(|current| {
-                current.screen_id == saved.screen_id
-                    && current.owner_device_id == saved.owner_device_id
-            })
-        });
-        next_config.screen_layout.extend(current_placements);
-        next_config
-            .save_atomic(&self.config_path)
-            .map_err(|error| error.to_string())?;
-
-        *self.config.write() = next_config;
+        self.update_config(|config| {
+            config.screen_layout.retain(|saved| {
+                !current_placements.iter().any(|current| {
+                    current.screen_id == saved.screen_id
+                        && current.owner_device_id == saved.owner_device_id
+                })
+            });
+            config.screen_layout.extend(current_placements);
+            Ok(())
+        })?;
         *self.topology.write() = topology;
         let local_id = self.snapshot.read().local_device.id;
         let active_screen_id = {
@@ -2087,9 +2109,35 @@ impl AppCore {
         Ok(())
     }
 
-    fn persist_config(&self) -> Result<(), String> {
-        self.config
-            .read()
+    /// Applies `mutate` to the configuration and persists the result.
+    ///
+    /// The write lock is held for the whole read-modify-write cycle, so two
+    /// concurrent callers can never interleave their updates and silently
+    /// drop each other's changes. The in-memory configuration is replaced
+    /// only after the file has been written successfully, which keeps memory
+    /// and disk in agreement when a save fails.
+    fn update_config<F>(&self, mutate: F) -> Result<(), String>
+    where
+        F: FnOnce(&mut AppConfig) -> Result<(), String>,
+    {
+        let mut guard = self.config.write();
+        let mut candidate = guard.clone();
+        mutate(&mut candidate)?;
+        candidate
+            .save_atomic(&self.config_path)
+            .map_err(|error| error.to_string())?;
+        *guard = candidate;
+        Ok(())
+    }
+
+    /// Writes the current in-memory configuration to disk.
+    ///
+    /// Unlike [`Self::update_config`] this never changes the configuration,
+    /// so it cannot overwrite a change that another thread made in the
+    /// meantime.
+    fn persist_current_config(&self) -> Result<(), String> {
+        let guard = self.config.write();
+        guard
             .save_atomic(&self.config_path)
             .map_err(|error| error.to_string())
     }
@@ -2571,6 +2619,8 @@ fn native_to_wire(event: NativeInputEvent, pressed_hid: &mut HashSet<u16>) -> Op
 }
 
 fn key_input_to_native(key: KeyInput) -> Option<NativeInputEvent> {
+    // Only the USB HID namespace is exchanged today; the reserved Windows
+    // namespace is ignored on purpose.
     let CanonicalKeyCode::Hid(code) = key.code else {
         return None;
     };
