@@ -142,9 +142,9 @@ The first release targets:
 
 - One Tauri 2 / Rust codebase for Windows 10/11 and macOS 12+.
 - mDNS discovery of InputMesh instances on the local network.
-- End-to-end encrypted sessions using a Noise XX handshake, with first pairing confirmed by the same six-digit code on both devices.
+- End-to-end encrypted sessions using a Noise XX handshake, with first pairing confirmed by the same eight-digit code on both devices.
 - Automatic display enumeration with draggable placement and per-display enable/disable.
-- Forwarding of mouse, wheel, and keyboard events after crossing a display edge. Keyboard events use physical key codes and default to a Windows-style layout; input-method layouts are not synchronized.
+- Forwarding of mouse, wheel, and keyboard events after crossing a display edge. Keyboard events use physical key positions (USB HID usages) and are interpreted with the receiving computer's own keyboard layout; input-method layouts are not synchronized.
 - Local physical input taking control according to a most-recent-user-wins policy.
 - `Ctrl + Alt + Esc` as the local emergency release shortcut.
 
