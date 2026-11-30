@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "release:check": "node tools/verify-release-version.mjs",
+    "release:sync": "node tools/sync-release-manifest.mjs",
     "tauri": "tauri",
     "check": "pnpm test && pnpm build && cargo test --manifest-path src-tauri/Cargo.toml"
   },
@@ -30,7 +31,7 @@
     "@vitejs/plugin-react": "6.1.1",
     "jsdom": "30.0.1",
     "typescript": "7.0.2",
-    "vite": "8.2.2",
+    "vite": "8.2.4",
     "vitest": "5.0.0"
   },
   "packageManager": "pnpm@11.19.0"

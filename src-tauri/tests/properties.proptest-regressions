@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0671727079b4da2d536d311f91e5743ad18739adb138839873df8707223be537 # shrinks to screens = [ScreenInfo { id: "screen-0", native_id: "display-0", owner_device_id: 11111111-2222-4333-8444-555555555555, owner_name: "Test machine", name: "Display 0", width: 1, height: 1, scale_factor: 1.0, x: 0, y: 0, primary: true, enabled: true, online: true }, ScreenInfo { id: "screen-1", native_id: "display-1", owner_device_id: 11111111-2222-4333-8444-555555555555, owner_name: "Test machine", name: "Display 1", width: 1, height: 1, scale_factor: 1.0, x: 0, y: 0, primary: false, enabled: true, online: true }], index = 0
