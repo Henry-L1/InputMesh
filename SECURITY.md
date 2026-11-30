@@ -19,6 +19,17 @@ The project does not attempt to protect a computer after its operating system or
 - Treat the local identity/config file as sensitive; it contains a private Noise key.
 - Keep the emergency shortcut `Ctrl + Alt + Esc` available.
 
+## Dependency auditing
+
+`cargo audit` runs on every pull request that touches the Rust manifest and
+once a week on `main`. Advisories that cannot be reached from InputMesh are
+listed as explicit ignores in `.github/workflows/audit.yml` together with the
+reason, so they are reviewed instead of silently disappearing.
+
+The identity file is written with mode `0600` on Unix and with an explicit
+access control list on Windows, where only the current account is granted
+access.
+
 ## Reporting a vulnerability
 
 Do not publish exploit details in a public issue. Use GitHub's private

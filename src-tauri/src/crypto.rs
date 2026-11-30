@@ -14,6 +14,12 @@ pub const NOISE_HASH_LEN: usize = 32;
 pub const NOISE_TAG_LEN: usize = 16;
 pub const MAX_NOISE_FRAME_LEN: usize = 65_535;
 pub const MAX_NOISE_PLAINTEXT_LEN: usize = MAX_NOISE_FRAME_LEN - NOISE_TAG_LEN;
+/// Number of decimal digits in the pairing code that both peers compare.
+///
+/// Eight digits keep the code short enough to read off a screen while making
+/// a code collision far too expensive for a network attacker to grind for.
+pub const PAIRING_CODE_DIGITS: usize = 8;
+const PAIRING_CODE_MODULUS: u64 = 100_000_000;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct NoiseStaticKeypair {
@@ -149,14 +155,18 @@ where
     finish_handshake(handshake)
 }
 
-/// Turns the handshake hash into a short authentication string. Reduction uses
-/// every hash byte, retaining essentially uniform distribution over 1,000,000 values.
+/// Turns the handshake hash into a short authentication string.
+///
+/// The hash is folded as a base-256 integer and reduced modulo
+/// [`PAIRING_CODE_MODULUS`]. Because 256 is coprime with the odd part of the
+/// modulus and the power-of-two part is contributed by the last hash byte,
+/// every code value stays equally likely.
 #[must_use]
 pub fn pairing_code_from_handshake_hash(hash: &[u8; NOISE_HASH_LEN]) -> String {
-    let value = hash.iter().fold(0_u32, |value, byte| {
-        ((u64::from(value) * 256 + u64::from(*byte)) % 1_000_000) as u32
+    let value = hash.iter().fold(0_u64, |value, byte| {
+        (value * 256 + u64::from(*byte)) % PAIRING_CODE_MODULUS
     });
-    format!("{value:06}")
+    format!("{value:0width$}", width = PAIRING_CODE_DIGITS)
 }
 
 /// Writes one u32 big-endian length-prefixed frame after checking the caller's limit.
@@ -496,7 +506,7 @@ mod tests {
             initiator_session.pairing_code(),
             responder_session.pairing_code()
         );
-        assert_eq!(initiator_session.pairing_code().len(), 6);
+        assert_eq!(initiator_session.pairing_code().len(), PAIRING_CODE_DIGITS);
         assert!(
             initiator_session
                 .pairing_code()

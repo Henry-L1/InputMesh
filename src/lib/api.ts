@@ -147,7 +147,7 @@ let demoSnapshot: AppSnapshot = {
       status: "pairing",
       address: "192.168.50.48",
       latencyMs: 5,
-      pairingCode: "391527",
+      pairingCode: "39152704",
       lastSeenAt: now - 12_000,
       screens: airScreens,
     },
@@ -330,7 +330,7 @@ export async function pairPeer(peerId: string) {
           ? {
               ...candidate,
               status: nextStatus,
-              pairingCode: nextStatus === "pairing" ? "391527" : undefined,
+              pairingCode: nextStatus === "pairing" ? "39152704" : undefined,
             }
           : candidate,
       ),

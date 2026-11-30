@@ -349,8 +349,13 @@ pub enum KeyState {
     Released,
 }
 
-/// Windows virtual-key/scancode is preferred for the default keyboard layout;
-/// USB HID usage remains available as a platform-neutral canonical form.
+/// The USB HID namespace is the canonical form that InputMesh currently
+/// produces and accepts. It identifies a key by its physical position, so the
+/// receiving computer applies its own keyboard layout to the key.
+///
+/// The Windows namespace is reserved for a future layout-aware mode that
+/// forwards virtual-key and scan codes. It is never produced or accepted
+/// today, so both peers must ignore it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "namespace", content = "code", rename_all = "camelCase")]
 pub enum CanonicalKeyCode {

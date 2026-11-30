@@ -28,3 +28,17 @@ jobs:
         with:
           file: src-tauri/Cargo.lock
           createIssues: false
+          # RUSTSEC-2026-0620 (curve25519-dalek 4.x AVX-512 backend) is not
+          # reachable here:
+          #   * The affected backend is only compiled in for curve25519-dalek
+          #     4.0.0-4.1.3 on nightly with an AVX-512 IFMA/VL CPU. This
+          #     project builds on stable Rust, so that backend never exists in
+          #     the shipped binaries.
+          #   * The advisory states that x-only multiplication in
+          #     x25519-dalek is unaffected. The Noise XX handshake used by
+          #     InputMesh only performs X25519 Diffie-Hellman and never
+          #     verifies Edwards or Ristretto signatures.
+          #   * The fix lives in curve25519-dalek 5.1.0, a breaking API change
+          #     that snow 0.10.0 (latest) cannot consume yet.
+          # Revisit this entry when snow ships a release built on dalek 5.x.
+          ignore: RUSTSEC-2026-0620

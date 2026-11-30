@@ -27,7 +27,7 @@ A discovers B over mDNS
         │
         ├── TCP + Noise XX (ephemeral + static keys)
         │
-        ├── both derive the same 6-digit short authentication string
+        ├── both derive the same 8-digit short authentication string
         │
         ├── users compare and approve on both computers
         │
@@ -37,6 +37,10 @@ Reconnect: complete Noise XX → verify stored static public key → enable inpu
 ```
 
 配对码只用于人工核对，不作为低熵加密密钥。Noise 会话提供机密性、完整性和前向保密；发现广播中不发送密钥或输入内容。协议帧有硬性大小上限，避免长度字段导致无界分配。
+
+配对码为 8 位数字，由双方握手哈希推导。位数太少时，位于网络中间的人可以反复握手来“磨”出一个能对上的码；8 位把这种尝试的代价提高到不可行的水平。配对码不通过网络传输，只用于人工比对。
+
+监听端口会限制同一个来源地址在一分钟内发起的连接次数（默认 12 次），并且只保留固定数量的来源地址记录。Noise 握手本身不认证对端，没有这个限制时，局域网内的任意设备都可以靠反复连接占满监听资源。
 
 ## 控制权与多套输入
 
@@ -65,3 +69,4 @@ Reconnect: complete Noise XX → verify stored static public key → enable inpu
 - `Ctrl + Alt + Esc` 在捕获回调中本地处理，停止抑制而不依赖网络/UI。
 - 未授予系统权限时可以管理拓扑和配对，但不能打开共享。
 - 配置写入临时文件、同步后原子替换；Unix 上身份配置权限设置为 `0600`。
+- Windows 上身份配置改用访问控制列表，移除继承的权限项，只给当前账户完全控制。

@@ -101,8 +101,8 @@ export function DevicePanel({
       <section className="pairing-card panel-card">
         <div className="pairing-card__glow" />
         <div className="eyebrow">当前配对码</div>
-        <h2>{pairingCode ? pairingCode.replace(/(\d{3})(\d{3})/, "$1 $2") : "— — —"}</h2>
-        <p>在另一台电脑上选择本机，并确认显示的六位数字一致。</p>
+        <h2>{pairingCode ? pairingCode.replace(/(\d{4})(\d{4})/, "$1 $2") : "— — — —"}</h2>
+        <p>在另一台电脑上选择本机，并确认显示的八位数字一致。</p>
         <button
           className="button button--quiet"
           type="button"

@@ -277,7 +277,7 @@ function App() {
             <PageSection
               eyebrow="安全连接"
               title="局域网设备"
-              description="自动发现同一网络中的 InputMesh 设备，并通过六位数字完成可信配对。"
+              description="自动发现同一网络中的 InputMesh 设备，并通过八位数字完成可信配对。"
             >
               <DevicePanel
                 peers={snapshot.peers}
