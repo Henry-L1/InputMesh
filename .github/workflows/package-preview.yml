@@ -101,3 +101,46 @@ jobs:
           $ErrorActionPreference = "Stop"
           $version = $env:TAG.TrimStart("v")
           gh release upload $env:TAG "InputMesh-v$version-windows-x64-setup.exe" "InputMesh-v$version-windows-x64.msi" "InputMesh-v$version-windows-x64.sha256" --clobber
+
+  manifest:
+    name: refresh release manifest
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Download the uploaded release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          gh release download "$TAG" \
+            --pattern "InputMesh-v*-macos-*" \
+            --pattern "InputMesh-v*-windows-*" \
+            --dir build
+          ls -la build
+      - name: Regenerate the recorded checksums
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          node tools/sync-release-manifest.mjs --version "$version" --assets-dir build
+      - name: Commit the refreshed manifest
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "releases/$TAG/"
+          if git diff --cached --quiet; then
+            echo "The recorded checksums are already up to date."
+          else
+            git commit -m "chore(release): refresh $TAG checksums"
+            git push
+          fi
