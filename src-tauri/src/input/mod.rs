@@ -57,6 +57,10 @@ pub struct InputBridge {
     #[cfg(target_os = "macos")]
     cursor_hidden: AtomicBool,
     injected_events: Mutex<VecDeque<(Instant, NativeInputEvent)>>,
+    /// Keys whose press was injected together with its character. Such a
+    /// press already carries its own release, so the separate release event
+    /// of the peer is dropped.
+    character_keys: Mutex<HashSet<String>>,
 }
 
 impl InputBridge {
@@ -67,6 +71,7 @@ impl InputBridge {
             #[cfg(target_os = "macos")]
             cursor_hidden: AtomicBool::new(false),
             injected_events: Mutex::new(VecDeque::new()),
+            character_keys: Mutex::new(HashSet::new()),
         })
     }
 
@@ -185,20 +190,32 @@ impl InputBridge {
         if let NativeInputEvent::Key {
             code,
             pressed,
-            character: Some(character),
+            character,
         } = &event
         {
-            let Some(key) = rdev_key(code) else {
-                return Err("unsupported key".into());
-            };
-            // The character travels with the key stroke. Windows and macOS
-            // deliver it to the focused window without the local input method
-            // interpreting the stroke, which is what makes a Chinese or
-            // Japanese keyboard layout usable on the other computer.
-            rdev::simulate_key_with_text(key, character)
-                .map_err(|error| format!("input injection failed: {error:?}"))?;
-            let _ = pressed;
-            return Ok(());
+            if *pressed {
+                if let Some(character) = character {
+                    let Some(key) = rdev_key(code) else {
+                        return Err("unsupported key".into());
+                    };
+                    // The character travels with the key stroke. Windows and
+                    // macOS deliver it to the focused window without the local
+                    // input method interpreting the stroke, which is what
+                    // makes a Chinese or Japanese keyboard layout usable on
+                    // the other computer.
+                    rdev::simulate_key_with_text(key, character)
+                        .map_err(|error| format!("input injection failed: {error:?}"))?;
+                    self.character_keys.lock().insert(code.clone());
+                    return Ok(());
+                }
+            } else {
+                // A press that was delivered as a character released itself,
+                // so the separate release of the peer is dropped.
+                let mut keys = self.character_keys.lock();
+                if keys.remove(code) {
+                    return Ok(());
+                }
+            }
         }
         let Some(rdev_event) = to_rdev(&event) else {
             return Err("unsupported input event".into());

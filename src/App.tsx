@@ -316,7 +316,7 @@ function App() {
             <PageSection
               eyebrow="偏好设置"
               title="让跨屏切换更顺手"
-              description="调整边缘触发手感和系统启动行为，这些设置会同步到本机服务。"
+              description="选择键鼠共享的行为，这些设置会同步到本机服务。"
             >
               <SettingsPanel
                 settings={snapshot.settings}
