@@ -163,7 +163,7 @@ pub fn simulate_key_with_text(key: Key, text: &str) -> Result<(), SimulateError>
 }
 
 fn sim_unicode_event(unit: u16, up: bool) -> Result<(), SimulateError> {
-    let mut union = unsafe { std::mem::zeroed() };
+    let mut union: INPUT_u = unsafe { std::mem::zeroed() };
     let inner_union = unsafe { union.ki_mut() };
     *inner_union = KEYBDINPUT {
         wVk: 0,

@@ -37,7 +37,6 @@ pub fn relaunch_as_admin() -> Result<(), String> {
 mod windows {
     use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr};
 
-    use winapi::shared::minwindef::HINSTANCE;
     use winapi::um::processthreadsapi::{GetCurrentProcess, OpenProcessToken};
     use winapi::um::securitybaseapi::GetTokenInformation;
     use winapi::um::shellapi::ShellExecuteW;
@@ -59,13 +58,13 @@ mod windows {
             let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
             let mut size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
             let known = GetTokenInformation(
-                token,
+                *token,
                 TokenElevation,
                 &mut elevation as *mut TOKEN_ELEVATION as *mut c_void,
                 size,
                 &mut size,
             );
-            CloseHandle(token);
+            CloseHandle(*token);
             known != 0 && elevation.TokenIsElevated != 0
         }
     }

@@ -66,18 +66,19 @@ unsafe extern "system" fn raw_callback(code: i32, param: usize, lpdata: isize) -
                 },
                 _ => None,
             };
+            let character = match &event_type {
+                EventType::KeyPress(_) | EventType::KeyRelease(_) => {
+                    let vk = get_code(lpdata);
+                    let scan = get_scan_code(lpdata);
+                    to_unicode(vk, scan)
+                }
+                _ => None,
+            };
             let event = Event {
                 event_type,
                 time: SystemTime::now(),
                 name,
-                character: match &event_type {
-                    EventType::KeyPress(_) | EventType::KeyRelease(_) => {
-                        let vk = get_code(lpdata);
-                        let scan = get_scan_code(lpdata);
-                        to_unicode(vk, scan)
-                    }
-                    _ => None,
-                },
+                character,
                 relative_delta,
                 is_synthetic: false,
             };
