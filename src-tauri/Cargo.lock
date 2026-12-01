@@ -1951,13 +1951,15 @@ dependencies = [
 
 [[package]]
 name = "inputmesh"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
+ "cocoa",
  "dashmap",
  "directories",
  "display-info",
  "hostname",
  "mdns-sd",
+ "objc",
  "parking_lot",
  "proptest",
  "rdev",
@@ -1973,6 +1975,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "winapi",
 ]
 
 [[package]]
@@ -3039,6 +3042,7 @@ dependencies = [
  "core-graphics 0.19.2",
  "epoll",
  "evdev-rs",
+ "foreign-types 0.3.2",
  "inotify",
  "lazy_static",
  "libc",

@@ -5,7 +5,7 @@ use std::{
         Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use directories::ProjectDirs;
@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
+    clipboard,
     config::{AppConfig, TrustedPeerConfig},
     crypto::generate_static_keypair,
     input::{
@@ -24,17 +25,18 @@ use crate::{
         open_permission_settings as open_native_permission_settings, query_permission,
     },
     model::{
-        ActivityLog, AppSnapshot, DeviceId, DeviceInfo, LogLevel, OsKind, PeerInfo, PeerStatus,
-        PermissionState, ScreenInfo, ServiceStatus, SharingSettings,
+        ActivityLog, AppSnapshot, DeviceId, DeviceInfo, ElevationState, LogLevel, OsKind, PeerInfo,
+        PeerStatus, PermissionState, ScreenInfo, ServiceStatus, SharingSettings,
     },
     network::{ConnectionMetadata, LocalNode, NetworkEvent, NetworkService},
     protocol::{
-        ButtonInput, ButtonState, CanonicalKeyCode, ControlClaim, ControlLease, Focus, HidKeyCode,
-        Input, InputEvent, KeyInput, KeyModifiers, KeyState, KeyboardInput, Layout,
-        LayoutPlacement, Message, PairApproval, PairReject, PairRequest, Platform, PointerButton,
-        PointerMoveNormalized, ScreenDescriptor, Screens, WheelInput, WheelUnit, WireMessage,
+        ButtonInput, ButtonState, CanonicalKeyCode, ClipboardText, ControlClaim, ControlLease,
+        Focus, HidKeyCode, Input, InputEvent, KeyInput, KeyModifiers, KeyState, KeyboardInput,
+        Layout, LayoutPlacement, Message, PairApproval, PairReject, PairRequest, Platform,
+        PointerButton, PointerMoveNormalized, ScreenDescriptor, Screens, WheelInput, WheelUnit,
+        WireMessage,
     },
-    topology::{Direction, PointerPosition, ScreenTopology, ScreenTransition, canonical_screens},
+    topology::{PointerPosition, ScreenTopology, canonical_screens},
 };
 
 const SNAPSHOT_EVENT: &str = "snapshot://updated";
@@ -69,15 +71,8 @@ struct PairSession {
     remote_static_key: [u8; 32],
     local_approved: bool,
     remote_approved: bool,
-}
-
-#[derive(Debug)]
-struct EdgeAttempt {
-    from_screen_id: String,
-    to_screen_id: String,
-    direction: Direction,
-    started_at: Instant,
-    travel_px: f64,
+    /// Protocol features that the peer announced.
+    capabilities: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -94,7 +89,6 @@ struct ControlState {
     claim_announced: bool,
     last_remote_sequence: u64,
     last_remote_keyboard_sequences: HashMap<DeviceId, u64>,
-    edge_attempt: Option<EdgeAttempt>,
     pointer_parking: Option<(f64, f64)>,
     remote_pressed_keys: HashSet<String>,
     remote_pressed_buttons: HashSet<String>,
@@ -123,7 +117,6 @@ impl ControlState {
             claim_announced: false,
             last_remote_sequence: 0,
             last_remote_keyboard_sequences: HashMap::new(),
-            edge_attempt: None,
             pointer_parking: None,
             remote_pressed_keys: HashSet::new(),
             remote_pressed_buttons: HashSet::new(),
@@ -155,6 +148,9 @@ pub struct AppCore {
     remote_layout_revisions: RwLock<HashMap<DeviceId, u64>>,
     control: Mutex<ControlState>,
     input: Arc<InputBridge>,
+    /// The clipboard text that was shared last. It keeps the two computers
+    /// from sending the same text back and forth.
+    shared_clipboard: Mutex<Option<String>>,
 }
 
 impl AppCore {
@@ -208,6 +204,7 @@ impl AppCore {
                 .map(|pointer| pointer.screen_id.clone()),
             listen_port: None,
             permission,
+            elevation: elevation_state(),
             screens: canonical_screens(topology.screens()),
             peers: Vec::new(),
             settings: config.settings.clone(),
@@ -232,6 +229,7 @@ impl AppCore {
             remote_layout_revisions: RwLock::new(HashMap::new()),
             control: Mutex::new(control),
             input: InputBridge::new(),
+            shared_clipboard: Mutex::new(None),
         }))
     }
 
@@ -290,6 +288,7 @@ impl AppCore {
         let permission = permission_state(query_permission());
         let mut snapshot = self.snapshot.write();
         snapshot.permission = permission;
+        snapshot.elevation = elevation_state();
         snapshot.clone()
     }
 
@@ -640,6 +639,7 @@ impl AppCore {
                 remote_static_key: metadata.remote_static_key,
                 local_approved,
                 remote_approved: false,
+                capabilities: metadata.capabilities.clone(),
             },
         );
         let os = match metadata.platform {
@@ -733,6 +733,7 @@ impl AppCore {
             Message::Focus(focus) => self.on_remote_focus(peer_id, focus),
             Message::Input(input) => self.on_remote_input(peer_id, input),
             Message::KeyboardInput(input) => self.on_remote_keyboard_input(peer_id, input),
+            Message::Clipboard(clipboard) => self.on_remote_clipboard(peer_id, clipboard),
             Message::Pong(pong) => {
                 let latency = unix_millis()
                     .saturating_sub(pong.nonce)
@@ -1003,7 +1004,6 @@ impl AppCore {
         control.last_native_pointer = None;
         control.claim_announced = false;
         control.last_remote_sequence = 0;
-        control.edge_attempt = None;
         control.pointer_parking = None;
         control.remote_wheel_remainder = (0.0, 0.0);
         tracing::debug!(%peer_id, claim_id = %claim.claim_id, "accepted control claim");
@@ -1173,11 +1173,12 @@ impl AppCore {
                 NativeInputEvent::Key {
                     code: name,
                     pressed: key.state == KeyState::Pressed,
+                    character: key.character.clone(),
                 }
             }
         };
         self.track_remote_input(&native);
-        if let NativeInputEvent::Key { code, pressed } = &native {
+        if let NativeInputEvent::Key { code, pressed, .. } = &native {
             tracing::debug!(%peer_id, %code, %pressed, "injecting remote key");
         }
         if let Err(error) = self.input.inject(native) {
@@ -1230,6 +1231,95 @@ impl AppCore {
         }
     }
 
+    /// Puts text that was copied on the other computer into the local
+    /// clipboard.
+    fn on_remote_clipboard(&self, peer_id: DeviceId, clipboard: ClipboardText) {
+        if !self.snapshot.read().sharing_enabled {
+            return;
+        }
+        let text = clipboard.text;
+        if text.is_empty() {
+            return;
+        }
+        // Remember the text first, so the clipboard watcher does not send it
+        // back to the computer it came from.
+        *self.shared_clipboard.lock() = Some(text.clone());
+        if let Err(error) = clipboard::write_text(&text) {
+            self.add_log(LogLevel::Warning, format!("剪贴板同步失败：{error}"));
+            return;
+        }
+        tracing::info!(%peer_id, length = text.len(), "received shared clipboard text");
+    }
+
+    /// Starts the background task that shares copied text with the other
+    /// computer.
+    fn start_clipboard_watcher(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("inputmesh-clipboard".into())
+            .spawn(move || {
+                let mut token = clipboard::change_token();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    let Some(core) = weak.upgrade() else {
+                        break;
+                    };
+                    let Some(current) = clipboard::change_token() else {
+                        continue;
+                    };
+                    if Some(current) == token {
+                        continue;
+                    }
+                    token = Some(current);
+                    let enabled = {
+                        let snapshot = core.snapshot.read();
+                        snapshot.sharing_enabled && snapshot.settings.sync_clipboard
+                    };
+                    if !enabled {
+                        continue;
+                    }
+                    let Some(text) = clipboard::read_text() else {
+                        continue;
+                    };
+                    if text.is_empty() || text.len() > clipboard::MAX_SHARED_TEXT {
+                        continue;
+                    }
+                    {
+                        let mut shared = core.shared_clipboard.lock();
+                        if shared.as_deref() == Some(text.as_str()) {
+                            continue;
+                        }
+                        *shared = Some(text.clone());
+                    }
+                    core.broadcast_clipboard(&text);
+                }
+            });
+    }
+
+    /// Sends copied text to every peer that understands the message.
+    fn broadcast_clipboard(&self, text: &str) {
+        let peers: Vec<DeviceId> = self
+            .pair_sessions
+            .read()
+            .iter()
+            .filter(|(_, session)| {
+                session
+                    .capabilities
+                    .iter()
+                    .any(|capability| capability == "clipboard-v1")
+            })
+            .map(|(peer_id, _)| *peer_id)
+            .collect();
+        for peer_id in peers {
+            let _ = self.send_to(
+                peer_id,
+                WireMessage::new(Message::Clipboard(ClipboardText {
+                    text: text.to_string(),
+                })),
+            );
+        }
+    }
+
     fn handle_local_input(&self, event: NativeInputEvent) -> bool {
         if !self.snapshot.read().sharing_enabled {
             return false;
@@ -1257,7 +1347,6 @@ impl AppCore {
                 control.last_native_pointer = None;
                 control.claim_announced = true;
                 control.last_remote_sequence = 0;
-                control.edge_attempt = None;
                 control.pointer_parking = None;
                 control.remote_wheel_remainder = (0.0, 0.0);
                 if taking_over {
@@ -1443,23 +1532,12 @@ impl AppCore {
                     self.screen_owner(&transition.from_screen_id) == Some(local_id)
                         && self.screen_owner(&transition.to_screen_id) != Some(local_id)
                 });
-                if let Some(transition) = cross_device_transition {
-                    let settings = self.snapshot.read().settings.clone();
-                    let travel = match transition.direction {
-                        Direction::Left | Direction::Right => delta_x.abs(),
-                        Direction::Up | Direction::Down => delta_y.abs(),
-                    };
-                    if !edge_transition_ready(
-                        &mut control.edge_attempt,
-                        transition,
-                        travel,
-                        &settings,
-                    ) {
-                        control.pointer = Some(start);
-                        return false;
-                    }
-                } else if moved.transitions.is_empty() {
-                    control.edge_attempt = None;
+                if cross_device_transition.is_some() {
+                    tracing::debug!(
+                        from = %start.screen_id,
+                        to = %target.screen_id,
+                        "pointer moves to a screen of the other computer"
+                    );
                 }
 
                 let previous_owner = start_owner;
@@ -1699,7 +1777,7 @@ impl AppCore {
     fn track_remote_input(&self, event: &NativeInputEvent) {
         let mut control = self.control.lock();
         match event {
-            NativeInputEvent::Key { code, pressed } => {
+            NativeInputEvent::Key { code, pressed, .. } => {
                 if *pressed {
                     control.remote_pressed_keys.insert(code.clone());
                 } else {
@@ -1757,7 +1835,6 @@ impl AppCore {
         control.pressed_hid.clear();
         control.claim_announced = false;
         control.last_remote_sequence = 0;
-        control.edge_attempt = None;
         control.pointer_parking = None;
         control.remote_wheel_remainder = (0.0, 0.0);
         let releases = drain_remote_releases(&mut control);
@@ -2087,7 +2164,6 @@ impl AppCore {
                             f64::from(screen.height) / 2.0,
                         )
                     });
-                control.edge_attempt = None;
                 control.pointer_parking = None;
             }
             control
@@ -2218,8 +2294,10 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!("resumed persisted input sharing");
         }
     }
+    core.start_clipboard_watcher();
+    let network_core = core.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = core.start_network().await;
+        let _ = network_core.start_network().await;
     });
     Ok(())
 }
@@ -2333,6 +2411,27 @@ fn permission_state(permission: PlatformPermission) -> PermissionState {
     }
 }
 
+/// Reports the administrator rights of the running process.
+fn elevation_state() -> ElevationState {
+    if cfg!(target_os = "windows") {
+        let elevated = crate::elevation::is_elevated();
+        return ElevationState {
+            required: true,
+            elevated,
+            help_text: if elevated {
+                "已以管理员身份运行，可以控制管理员权限的软件。".into()
+            } else {
+                "以管理员身份运行后，才能控制以管理员权限打开的软件窗口。".into()
+            },
+        };
+    }
+    ElevationState {
+        required: false,
+        elevated: true,
+        help_text: String::new(),
+    }
+}
+
 fn display_os_version(platform: Platform, version: &str) -> String {
     if !version.trim().is_empty() {
         return version.to_string();
@@ -2340,40 +2439,6 @@ fn display_os_version(platform: Platform, version: &str) -> String {
     match platform {
         Platform::Macos => "macOS".into(),
         Platform::Windows => "Windows".into(),
-    }
-}
-
-fn edge_transition_ready(
-    attempt: &mut Option<EdgeAttempt>,
-    transition: &ScreenTransition,
-    travel_px: f64,
-    settings: &SharingSettings,
-) -> bool {
-    let now = Instant::now();
-    let matches_existing = attempt.as_ref().is_some_and(|current| {
-        current.from_screen_id == transition.from_screen_id
-            && current.to_screen_id == transition.to_screen_id
-            && current.direction == transition.direction
-    });
-    if !matches_existing {
-        *attempt = Some(EdgeAttempt {
-            from_screen_id: transition.from_screen_id.clone(),
-            to_screen_id: transition.to_screen_id.clone(),
-            direction: transition.direction,
-            started_at: now,
-            travel_px: 0.0,
-        });
-    }
-    let current = attempt.as_mut().expect("edge attempt was just initialized");
-    current.travel_px += travel_px.max(0.0);
-    let delay_ready =
-        current.started_at.elapsed().as_millis() >= u128::from(settings.switch_delay_ms);
-    let resistance_ready = current.travel_px >= f64::from(settings.edge_resistance_px);
-    if delay_ready && resistance_ready {
-        *attempt = None;
-        true
-    } else {
-        false
     }
 }
 
@@ -2486,6 +2551,7 @@ fn drain_remote_releases(control: &mut ControlState) -> Vec<NativeInputEvent> {
             .map(|code| NativeInputEvent::Key {
                 code,
                 pressed: false,
+                character: None,
             }),
     );
     releases.extend(control.remote_pressed_buttons.drain().map(|button| {
@@ -2593,7 +2659,11 @@ fn native_to_wire(event: NativeInputEvent, pressed_hid: &mut HashSet<u16>) -> Op
                 WheelUnit::Lines
             },
         })),
-        NativeInputEvent::Key { code, pressed } => {
+        NativeInputEvent::Key {
+            code,
+            pressed,
+            character,
+        } => {
             let usage = key_name_to_hid(&code)?;
             let repeat = if pressed {
                 !pressed_hid.insert(usage)
@@ -2601,6 +2671,14 @@ fn native_to_wire(event: NativeInputEvent, pressed_hid: &mut HashSet<u16>) -> Op
                 pressed_hid.remove(&usage);
                 false
             };
+            // A character is only replayed when no shortcut modifier is held.
+            // Ctrl and Command combinations are handled by the receiving
+            // application from the key code itself.
+            let character = character
+                .as_ref()
+                .filter(|_| pressed)
+                .filter(|_| !shortcut_modifier_pressed(pressed_hid))
+                .cloned();
             Some(InputEvent::Key(KeyInput {
                 code: CanonicalKeyCode::Hid(HidKeyCode {
                     usage_page: 0x07,
@@ -2613,6 +2691,7 @@ fn native_to_wire(event: NativeInputEvent, pressed_hid: &mut HashSet<u16>) -> Op
                 },
                 repeat,
                 modifiers: modifiers_from_pressed(pressed_hid),
+                character,
             }))
         }
     }
@@ -2631,11 +2710,12 @@ fn key_input_to_native(key: KeyInput) -> Option<NativeInputEvent> {
     Some(NativeInputEvent::Key {
         code: name,
         pressed: key.state == KeyState::Pressed,
+        character: key.character.clone(),
     })
 }
 
 fn update_pressed_keys_for_wire(event: &NativeInputEvent, pressed_hid: &mut HashSet<u16>) {
-    if let NativeInputEvent::Key { code, pressed } = event
+    if let NativeInputEvent::Key { code, pressed, .. } = event
         && let Some(usage) = key_name_to_hid(code)
     {
         if *pressed {
@@ -2656,13 +2736,23 @@ fn modifiers_from_pressed(pressed: &HashSet<u16>) -> KeyModifiers {
     }
 }
 
-fn validate_settings(settings: &SharingSettings) -> Result<(), String> {
-    if settings.switch_delay_ms > 5_000 {
-        return Err("切屏延迟不能超过 5000 ms".into());
-    }
-    if settings.edge_resistance_px > 200 {
-        return Err("边缘阻力不能超过 200 px".into());
-    }
+/// Reports whether a shortcut modifier is held down.
+///
+/// A key combination such as Ctrl+C has to reach the receiving application
+/// as a key stroke, because the application decides what the combination
+/// means. Only plain text is replayed as an explicit character.
+fn shortcut_modifier_pressed(pressed: &HashSet<u16>) -> bool {
+    const CONTROL: [u16; 2] = [0xe0, 0xe4];
+    const ALT: [u16; 2] = [0xe2, 0xe6];
+    const META: [u16; 2] = [0xe3, 0xe7];
+    CONTROL
+        .iter()
+        .chain(ALT.iter())
+        .chain(META.iter())
+        .any(|usage| pressed.contains(usage))
+}
+
+fn validate_settings(_settings: &SharingSettings) -> Result<(), String> {
     Ok(())
 }
 
@@ -2742,6 +2832,7 @@ mod tests {
             NativeInputEvent::Key {
                 code: "KeyA".into(),
                 pressed: true,
+                character: None,
             },
             &mut pressed,
         );
@@ -2749,6 +2840,7 @@ mod tests {
             NativeInputEvent::Key {
                 code: "KeyA".into(),
                 pressed: true,
+                character: None,
             },
             &mut pressed,
         );
@@ -2772,11 +2864,49 @@ mod tests {
             state: KeyState::Pressed,
             repeat: false,
             modifiers: KeyModifiers::default(),
+            character: None,
         };
         let native = key_input_to_native(key).unwrap();
         assert!(matches!(
             native,
-            NativeInputEvent::Key { code, pressed: true } if code == "KeyA"
+            NativeInputEvent::Key { code, pressed: true, .. } if code == "KeyA"
+        ));
+    }
+
+    #[test]
+    fn typed_characters_are_shared_but_shortcuts_stay_key_presses() {
+        let mut pressed = HashSet::new();
+        let plain = native_to_wire(
+            NativeInputEvent::Key {
+                code: "KeyA".into(),
+                pressed: true,
+                character: Some("a".into()),
+            },
+            &mut pressed,
+        );
+        assert!(matches!(
+            plain,
+            Some(InputEvent::Key(KeyInput {
+                character: Some(character),
+                ..
+            })) if character == "a"
+        ));
+
+        let mut with_control = HashSet::from([0xe0]);
+        let shortcut = native_to_wire(
+            NativeInputEvent::Key {
+                code: "KeyC".into(),
+                pressed: true,
+                character: Some("c".into()),
+            },
+            &mut with_control,
+        );
+        assert!(matches!(
+            shortcut,
+            Some(InputEvent::Key(KeyInput {
+                character: None,
+                ..
+            }))
         ));
     }
 

@@ -1,6 +1,6 @@
 use crate::linux::common::{FALSE, TRUE};
 use crate::linux::keycodes::code_from_key;
-use crate::rdev::{Button, EventType, SimulateError};
+use crate::rdev::{Button, EventType, Key, SimulateError};
 use std::convert::TryInto;
 use std::os::raw::c_int;
 use std::ptr::null;
@@ -96,4 +96,11 @@ pub fn simulate(event_type: &EventType) -> Result<(), SimulateError> {
             }
         }
     }
+}
+
+/// The X11 backend cannot attach a character to a key stroke, so the caller
+/// falls back to a plain key press.
+pub fn simulate_key_with_text(key: Key, text: &str) -> Result<(), SimulateError> {
+    let _ = text;
+    simulate(&EventType::KeyPress(key))
 }

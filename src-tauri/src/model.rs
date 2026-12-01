@@ -158,24 +158,50 @@ pub struct PermissionState {
     pub help_text: String,
 }
 
+/// Reports whether the application runs with administrator rights.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElevationState {
+    /// True when the platform needs administrator rights for full control.
+    pub required: bool,
+    /// True when the process already has administrator rights.
+    pub elevated: bool,
+    /// Explanation for the user interface.
+    pub help_text: String,
+}
+
+impl Default for ElevationState {
+    fn default() -> Self {
+        Self {
+            required: false,
+            elevated: true,
+            help_text: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharingSettings {
-    pub switch_delay_ms: u32,
-    pub edge_resistance_px: u32,
     pub take_control_on_local_input: bool,
     pub launch_at_login: bool,
+    /// Shares copied text with the other computer.
+    #[serde(default = "default_true")]
+    pub sync_clipboard: bool,
 }
 
 impl Default for SharingSettings {
     fn default() -> Self {
         Self {
-            switch_delay_ms: 150,
-            edge_resistance_px: 12,
             take_control_on_local_input: true,
             launch_at_login: false,
+            sync_clipboard: true,
         }
     }
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +234,7 @@ pub struct AppSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listen_port: Option<u16>,
     pub permission: PermissionState,
+    pub elevation: ElevationState,
     #[serde(default)]
     pub screens: Vec<ScreenInfo>,
     #[serde(default)]
@@ -259,6 +286,11 @@ mod tests {
             active_controller_id: device_id(),
             active_screen_id: Some(screen().id.clone()),
             listen_port: Some(24_800),
+            elevation: ElevationState {
+                required: true,
+                elevated: false,
+                help_text: "需要管理员权限".into(),
+            },
             permission: PermissionState {
                 accessibility: true,
                 input_monitoring: false,
@@ -302,7 +334,9 @@ mod tests {
         assert_eq!(value["peers"][0]["status"], "connected");
         assert_eq!(value["peers"][0]["latencyMs"], 3);
         assert!(value["peers"][0].get("pairingCode").is_none());
-        assert_eq!(value["settings"]["switchDelayMs"], 150);
+        assert_eq!(value["settings"]["syncClipboard"], true);
+        assert_eq!(value["elevation"]["required"], true);
+        assert_eq!(value["elevation"]["elevated"], false);
         assert_eq!(value["logs"][0]["level"], "warning");
 
         let object = value.as_object().unwrap();
@@ -339,6 +373,7 @@ mod tests {
             active_screen_id: None,
             listen_port: None,
             permission: PermissionState::default(),
+            elevation: ElevationState::default(),
             screens: Vec::new(),
             peers: vec![PeerInfo {
                 id: device_id(),

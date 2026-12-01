@@ -8,6 +8,8 @@ pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_WIRE_MESSAGE_LEN: usize = 60 * 1024;
 pub const MAX_SCREENS_PER_DEVICE: usize = 64;
 pub const MAX_LAYOUT_PLACEMENTS: usize = 128;
+/// The largest amount of clipboard text that is accepted from a peer.
+pub const MAX_CLIPBOARD_TEXT: usize = 64 * 1024;
 
 /// A complete application message. The `type` discriminator and its `payload`
 /// are flattened next to `protocolVersion` on the wire.
@@ -86,6 +88,14 @@ impl WireMessage {
                 }
                 Ok(())
             }
+            Message::Clipboard(payload) => {
+                if payload.text.len() > MAX_CLIPBOARD_TEXT {
+                    return Err(ProtocolError::InvalidMessage(
+                        "clipboard text is too long".into(),
+                    ));
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -108,6 +118,8 @@ pub enum Message {
     /// Keyboard-only input follows the shared pointer focus without acquiring
     /// or replacing the mouse control lease.
     KeyboardInput(KeyboardInput),
+    /// Plain text that was copied on the other computer.
+    Clipboard(ClipboardText),
     Ping(Ping),
     Pong(Pong),
     Error(ErrorMessage),
@@ -252,6 +264,13 @@ pub struct KeyboardInput {
     pub event: KeyInput,
 }
 
+/// Text that was copied on one computer and is offered to the other one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardText {
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum InputEvent {
@@ -340,6 +359,11 @@ pub struct KeyInput {
     pub repeat: bool,
     #[serde(default)]
     pub modifiers: KeyModifiers,
+    /// The character that the key produced on the sending computer. The
+    /// receiving computer replays it as an explicit character so that its own
+    /// input method does not turn the key stroke into a composition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -491,6 +515,7 @@ mod tests {
                     shift: true,
                     ..KeyModifiers::default()
                 },
+                character: Some("A".into()),
             }),
         }));
 
@@ -558,6 +583,7 @@ mod tests {
                 state: KeyState::Pressed,
                 repeat: false,
                 modifiers: KeyModifiers::default(),
+                character: None,
             },
         }));
         let encoded = message.to_json_vec().unwrap();

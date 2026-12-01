@@ -260,6 +260,29 @@ function App() {
             />
           )}
 
+          {snapshot.elevation.required && !snapshot.elevation.elevated && (
+            <section className="permission-banner" role="alert">
+              <span className="permission-banner__icon"><ShieldAlert size={20} /></span>
+              <div>
+                <strong>需要管理员权限</strong>
+                <p>{snapshot.elevation.helpText}</p>
+              </div>
+              <button
+                type="button"
+                className="button button--warning"
+                disabled={busy === "elevation"}
+                onClick={() => run("elevation", api.relaunchAsAdmin)}
+              >
+                {busy === "elevation" ? (
+                  <LoaderCircle className="spin" size={15} />
+                ) : (
+                  <ShieldCheck size={15} />
+                )}
+                以管理员身份重启
+              </button>
+            </section>
+          )}
+
           {page === "layout" && (
             <LayoutPage
               snapshot={snapshot}

@@ -326,6 +326,7 @@ where
             time: SystemTime::now(),
             name,
             event_type,
+            character: None,
             relative_delta: None,
             is_synthetic: false,
         };

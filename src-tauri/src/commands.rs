@@ -69,3 +69,16 @@ pub fn open_permission_settings(core: State<'_, Arc<AppCore>>) -> Result<AppSnap
 pub fn refresh_discovery(core: State<'_, Arc<AppCore>>) -> AppSnapshot {
     core.refresh_discovery()
 }
+
+/// Starts the application again with administrator rights.
+#[tauri::command]
+pub fn relaunch_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+    crate::elevation::relaunch_as_admin()?;
+    // The new instance needs a moment before the running one stops, so that
+    // the port and the configuration file are free again.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_200));
+        app.exit(0);
+    });
+    Ok(())
+}

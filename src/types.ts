@@ -42,11 +42,16 @@ export interface PermissionState {
   helpText: string;
 }
 
+export interface ElevationState {
+  required: boolean;
+  elevated: boolean;
+  helpText: string;
+}
+
 export interface SharingSettings {
-  switchDelayMs: number;
-  edgeResistancePx: number;
   takeControlOnLocalInput: boolean;
   launchAtLogin: boolean;
+  syncClipboard: boolean;
 }
 
 export interface ActivityLog {
@@ -64,6 +69,7 @@ export interface AppSnapshot {
   activeScreenId?: string;
   listenPort?: number;
   permission: PermissionState;
+  elevation: ElevationState;
   screens: ScreenInfo[];
   peers: PeerInfo[];
   settings: SharingSettings;

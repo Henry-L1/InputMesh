@@ -71,6 +71,7 @@ pub fn convert(
         event_type,
         time: SystemTime::now(),
         name,
+        character: None,
         relative_delta: None,
         is_synthetic: false,
     })

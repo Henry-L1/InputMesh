@@ -15,3 +15,4 @@ pub use crate::macos::grab::grab;
 pub use crate::macos::keyboard::Keyboard;
 pub use crate::macos::listen::listen;
 pub use crate::macos::simulate::simulate;
+pub use crate::macos::simulate::simulate_key_with_text;

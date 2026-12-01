@@ -1,6 +1,6 @@
 [package]
 name = "inputmesh"
-version = "0.1.6"
+version = "0.1.7"
 description = "Secure peer-to-peer keyboard and mouse sharing for Windows and macOS"
 authors = ["InputMesh contributors"]
 edition = "2024"
@@ -40,6 +40,20 @@ uuid = { version = "1.26.0", features = ["serde", "v4"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 rdev = { version = "0.5.3", features = ["serialize", "unstable_grab"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+winapi = { version = "0.3.9", features = [
+    "processthreadsapi",
+    "securitybaseapi",
+    "shellapi",
+    "winbase",
+    "winuser",
+    "winnt",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cocoa = "0.22"
+objc = "0.2"
 
 [patch.crates-io]
 # rdev 0.5.3 asks HIToolbox for a localized key name inside the macOS

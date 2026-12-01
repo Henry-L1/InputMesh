@@ -1,6 +1,7 @@
 use crate::rdev::{Event, EventType, GrabError};
 use crate::windows::common::{
-    convert, get_point, is_inputmesh_event, set_key_hook, set_mouse_hook, HookError, HOOK, KEYBOARD,
+    convert, get_code, get_point, get_scan_code, is_inputmesh_event, set_key_hook, set_mouse_hook,
+    to_unicode, HookError, HOOK, KEYBOARD,
 };
 use lazy_static::lazy_static;
 use std::ptr::null_mut;
@@ -69,6 +70,14 @@ unsafe extern "system" fn raw_callback(code: i32, param: usize, lpdata: isize) -
                 event_type,
                 time: SystemTime::now(),
                 name,
+                character: match &event_type {
+                    EventType::KeyPress(_) | EventType::KeyRelease(_) => {
+                        let vk = get_code(lpdata);
+                        let scan = get_scan_code(lpdata);
+                        to_unicode(vk, scan)
+                    }
+                    _ => None,
+                },
                 relative_delta,
                 is_synthetic: false,
             };

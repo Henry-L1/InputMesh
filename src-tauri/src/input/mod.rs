@@ -34,6 +34,11 @@ pub enum NativeInputEvent {
     Key {
         code: String,
         pressed: bool,
+        /// The character that the key produced on the sending computer. It is
+        /// replayed as an explicit character so that the input method of the
+        /// receiving computer cannot turn the key stroke into a composition.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        character: Option<String>,
     },
 }
 
@@ -177,6 +182,24 @@ impl InputBridge {
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn inject(&self, event: NativeInputEvent) -> Result<(), String> {
+        if let NativeInputEvent::Key {
+            code,
+            pressed,
+            character: Some(character),
+        } = &event
+        {
+            let Some(key) = rdev_key(code) else {
+                return Err("unsupported key".into());
+            };
+            // The character travels with the key stroke. Windows and macOS
+            // deliver it to the focused window without the local input method
+            // interpreting the stroke, which is what makes a Chinese or
+            // Japanese keyboard layout usable on the other computer.
+            rdev::simulate_key_with_text(key, character)
+                .map_err(|error| format!("input injection failed: {error:?}"))?;
+            let _ = pressed;
+            return Ok(());
+        }
         let Some(rdev_event) = to_rdev(&event) else {
             return Err("unsupported input event".into());
         };
@@ -239,6 +262,7 @@ fn update_pressed_keys(event: &NativeInputEvent, pressed: &mut HashSet<String>) 
     if let NativeInputEvent::Key {
         code,
         pressed: down,
+        ..
     } = event
     {
         if *down {
@@ -250,7 +274,7 @@ fn update_pressed_keys(event: &NativeInputEvent, pressed: &mut HashSet<String>) 
 }
 
 fn is_emergency_release(event: &NativeInputEvent, pressed: &HashSet<String>) -> bool {
-    matches!(event, NativeInputEvent::Key { code, pressed: true } if code == "Escape")
+    matches!(event, NativeInputEvent::Key { code, pressed: true, .. } if code == "Escape")
         && pressed.iter().any(|key| key.starts_with("Control"))
         && pressed
             .iter()
@@ -282,12 +306,20 @@ fn from_rdev(event: &rdev::Event) -> Option<NativeInputEvent> {
         EventType::KeyPress(key) => Some(NativeInputEvent::Key {
             code: enum_name(key)?,
             pressed: true,
+            character: event.character.clone(),
         }),
         EventType::KeyRelease(key) => Some(NativeInputEvent::Key {
             code: enum_name(key)?,
             pressed: false,
+            character: event.character.clone(),
         }),
     }
+}
+
+/// Parses a key name back into the platform key type.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn rdev_key(code: &str) -> Option<rdev::Key> {
+    serde_json::from_value(serde_json::Value::String(code.to_string())).ok()
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -307,7 +339,7 @@ fn to_rdev(event: &NativeInputEvent) -> Option<rdev::EventType> {
             delta_x: *delta_x,
             delta_y: *delta_y,
         }),
-        NativeInputEvent::Key { code, pressed } => {
+        NativeInputEvent::Key { code, pressed, .. } => {
             let key = enum_from_name(code)?;
             Some(if *pressed {
                 EventType::KeyPress(key)
@@ -598,6 +630,7 @@ mod tests {
             &NativeInputEvent::Key {
                 code: "ControlLeft".into(),
                 pressed: true,
+                character: None,
             },
             &mut keys,
         );
@@ -605,12 +638,14 @@ mod tests {
             &NativeInputEvent::Key {
                 code: "Alt".into(),
                 pressed: true,
+                character: None,
             },
             &mut keys,
         );
         let escape = NativeInputEvent::Key {
             code: "Escape".into(),
             pressed: true,
+            character: None,
         };
         assert!(is_emergency_release(&escape, &keys));
     }

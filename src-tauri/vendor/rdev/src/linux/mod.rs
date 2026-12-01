@@ -16,3 +16,4 @@ pub use crate::linux::grab::grab;
 pub use crate::linux::keyboard::Keyboard;
 pub use crate::linux::listen::listen;
 pub use crate::linux::simulate::simulate;
+pub use crate::linux::simulate::simulate_key_with_text;
