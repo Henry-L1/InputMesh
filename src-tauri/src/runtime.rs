@@ -1285,7 +1285,7 @@ impl AppCore {
                         // Another program held the clipboard for a moment. The
                         // change is read again on the next round instead of
                         // being lost.
-                        tracing::debug!("clipboard could not be read, will retry");
+                        tracing::warn!("clipboard could not be read, will retry");
                         continue;
                     };
                     token = Some(current);
@@ -1299,6 +1299,7 @@ impl AppCore {
                         }
                         *shared = Some(text.clone());
                     }
+                    tracing::info!(length = text.len(), "clipboard changed, sharing the text");
                     core.broadcast_clipboard(&text);
                 }
             });
@@ -1319,12 +1320,17 @@ impl AppCore {
             .map(|(peer_id, _)| *peer_id)
             .collect();
         for peer_id in peers {
-            let _ = self.send_to(
+            let result = self.send_to(
                 peer_id,
                 WireMessage::new(Message::Clipboard(ClipboardText {
                     text: text.to_string(),
                 })),
             );
+            if let Err(error) = result {
+                tracing::warn!(%peer_id, %error, "could not share the clipboard text");
+            } else {
+                tracing::info!(%peer_id, length = text.len(), "shared the clipboard text");
+            }
         }
     }
 

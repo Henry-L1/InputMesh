@@ -34,6 +34,21 @@ pub fn log_file_path() -> Option<PathBuf> {
     Some(project.data_dir().join("inputmesh.log"))
 }
 
+/// A second copy of the log next to the running program.
+///
+/// A portable copy of the program lives in a folder that the user may write
+/// to. Keeping a copy there makes the log easy to find and to hand over,
+/// while the main log stays in the user data directory.
+fn portable_log_path() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let directory = executable.parent()?.to_path_buf();
+    let probe = directory.join("inputmesh.log");
+    match OpenOptions::new().create(true).append(true).open(&probe) {
+        Ok(_) => Some(directory),
+        Err(_) => None,
+    }
+}
+
 /// Installs the tracing subscriber.
 ///
 /// The console stream keeps the quieter defaults, while the file records the
@@ -45,29 +60,31 @@ pub fn init() {
 
     let console = fmt::layer().with_target(false).compact();
 
-    let file_layer = log_file_path()
-        .and_then(|path| open_log_file(&path))
-        .map(|file| {
-            fmt::layer()
-                .with_ansi(false)
-                .with_target(false)
-                .compact()
-                .with_writer(Mutex::new(file))
-        });
-
-    match file_layer {
-        Some(file_layer) => {
-            tracing_subscriber::registry()
-                .with(console.with_filter(console_filter))
-                .with(file_layer.with_filter(file_filter))
-                .init();
-        }
-        None => {
-            tracing_subscriber::registry()
-                .with(console.with_filter(console_filter))
-                .init();
+    let mut layers = vec![console.with_filter(console_filter).boxed()];
+    let mut paths = Vec::new();
+    if let Some(path) = log_file_path() {
+        paths.push(path);
+    }
+    if let Some(directory) = portable_log_path() {
+        let path = directory.join("inputmesh.log");
+        if !paths.contains(&path) {
+            paths.push(path);
         }
     }
+    for path in paths {
+        if let Some(file) = open_log_file(&path) {
+            layers.push(
+                fmt::layer()
+                    .with_ansi(false)
+                    .with_target(false)
+                    .compact()
+                    .with_writer(Mutex::new(file))
+                    .with_filter(file_filter.clone())
+                    .boxed(),
+            );
+        }
+    }
+    tracing_subscriber::registry().with(layers).init();
 }
 
 /// Opens the log file for appending, starting a fresh file when the previous
