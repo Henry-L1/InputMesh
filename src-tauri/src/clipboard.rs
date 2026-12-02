@@ -83,13 +83,37 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 mod imp {
-    use std::{ptr, slice};
+    use std::{ptr, slice, thread, time::Duration};
 
     use winapi::um::winbase::{GMEM_MOVEABLE, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock};
     use winapi::um::winuser::{
-        CF_UNICODETEXT, CloseClipboard, EmptyClipboard, GetClipboardData,
+        CF_TEXT, CF_UNICODETEXT, CloseClipboard, EmptyClipboard, GetClipboardData,
         GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
+
+    /// How often the clipboard is opened before the attempt is given up.
+    ///
+    /// Only one program at a time may hold the clipboard, so a copy in
+    /// another window can block the access for a moment.
+    const OPEN_ATTEMPTS: usize = 5;
+
+    /// Opens the clipboard and keeps it open for the given action.
+    fn with_clipboard<T>(action: impl FnOnce() -> T) -> Option<T> {
+        for attempt in 0..OPEN_ATTEMPTS {
+            // SAFETY: The clipboard is closed again before the next attempt.
+            if unsafe { OpenClipboard(ptr::null_mut()) } == 0 {
+                thread::sleep(Duration::from_millis(20 * (attempt + 1)));
+                continue;
+            }
+            let value = action();
+            // SAFETY: The clipboard was opened by this thread.
+            unsafe {
+                CloseClipboard();
+            }
+            return Some(value);
+        }
+        None
+    }
 
     pub fn change_token() -> Option<u64> {
         // SAFETY: The call has no arguments and cannot fail.
@@ -98,65 +122,69 @@ mod imp {
     }
 
     pub fn read_text() -> Option<String> {
-        // SAFETY: The clipboard is opened, read and closed again. The global
-        // memory that the clipboard owns stays valid while the clipboard is
-        // open.
-        unsafe {
-            if OpenClipboard(ptr::null_mut()) == 0 {
-                return None;
-            }
-            let handle = GetClipboardData(CF_UNICODETEXT);
-            let text = if handle.is_null() {
-                None
-            } else {
-                let pointer = GlobalLock(handle);
-                if pointer.is_null() {
-                    None
-                } else {
-                    let mut length = 0usize;
-                    while *pointer.cast::<u16>().add(length) != 0 {
-                        length += 1;
+        with_clipboard(|| {
+            // SAFETY: The clipboard is open, so the data of the clipboard is
+            // valid until it is closed again.
+            unsafe {
+                for format in [CF_UNICODETEXT, CF_TEXT] {
+                    let handle = GetClipboardData(format);
+                    if handle.is_null() {
+                        continue;
                     }
-                    let text = String::from_utf16_lossy(slice::from_raw_parts(
-                        pointer.cast::<u16>(),
-                        length,
-                    ));
+                    let pointer = GlobalLock(handle);
+                    if pointer.is_null() {
+                        continue;
+                    }
+                    let text = if format == CF_UNICODETEXT {
+                        let mut length = 0usize;
+                        while *pointer.cast::<u16>().add(length) != 0 {
+                            length += 1;
+                        }
+                        String::from_utf16_lossy(slice::from_raw_parts(
+                            pointer.cast::<u16>(),
+                            length,
+                        ))
+                    } else {
+                        let mut length = 0usize;
+                        while *pointer.cast::<u8>().add(length) != 0 {
+                            length += 1;
+                        }
+                        String::from_utf8_lossy(slice::from_raw_parts(pointer.cast::<u8>(), length))
+                            .to_string()
+                    };
                     GlobalUnlock(handle);
-                    Some(text)
+                    return Some(text);
                 }
-            };
-            CloseClipboard();
-            text
-        }
+                None
+            }
+        })
+        .flatten()
     }
 
     pub fn write_text(text: &str) -> Result<(), String> {
-        // SAFETY: The clipboard is opened, filled and closed again. The
-        // memory is handed over to the system, which releases it.
-        unsafe {
-            if OpenClipboard(ptr::null_mut()) == 0 {
-                return Err("无法访问系统剪贴板".into());
+        with_clipboard(|| {
+            // SAFETY: The clipboard is opened, filled and closed again. The
+            // memory is handed over to the system, which releases it.
+            unsafe {
+                let mut wide: Vec<u16> = text.encode_utf16().collect();
+                wide.push(0);
+                let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
+                if handle.is_null() {
+                    return Err("无法分配剪贴板内存".into());
+                }
+                let pointer = GlobalLock(handle);
+                if pointer.is_null() {
+                    GlobalFree(handle);
+                    return Err("无法锁定剪贴板内存".into());
+                }
+                ptr::copy_nonoverlapping(wide.as_ptr(), pointer.cast::<u16>(), wide.len());
+                GlobalUnlock(handle);
+                EmptyClipboard();
+                SetClipboardData(CF_UNICODETEXT, handle);
+                Ok(())
             }
-            let mut wide: Vec<u16> = text.encode_utf16().collect();
-            wide.push(0);
-            let handle = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
-            if handle.is_null() {
-                CloseClipboard();
-                return Err("无法分配剪贴板内存".into());
-            }
-            let pointer = GlobalLock(handle);
-            if pointer.is_null() {
-                GlobalFree(handle);
-                CloseClipboard();
-                return Err("无法锁定剪贴板内存".into());
-            }
-            ptr::copy_nonoverlapping(wide.as_ptr(), pointer.cast::<u16>(), wide.len());
-            GlobalUnlock(handle);
-            EmptyClipboard();
-            SetClipboardData(CF_UNICODETEXT, handle);
-            CloseClipboard();
-            Ok(())
-        }
+        })
+        .unwrap_or_else(|| Err("无法访问系统剪贴板".into()))
     }
 }
 

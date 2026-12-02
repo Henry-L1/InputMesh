@@ -1270,17 +1270,25 @@ impl AppCore {
                     if Some(current) == token {
                         continue;
                     }
-                    token = Some(current);
                     let enabled = {
                         let snapshot = core.snapshot.read();
                         snapshot.sharing_enabled && snapshot.settings.sync_clipboard
                     };
                     if !enabled {
+                        // While the sharing is switched off the change is
+                        // dropped, so that nothing is sent later without the
+                        // user asking for it.
+                        token = Some(current);
                         continue;
                     }
                     let Some(text) = clipboard::read_text() else {
+                        // Another program held the clipboard for a moment. The
+                        // change is read again on the next round instead of
+                        // being lost.
+                        tracing::debug!("clipboard could not be read, will retry");
                         continue;
                     };
+                    token = Some(current);
                     if text.is_empty() || text.len() > clipboard::MAX_SHARED_TEXT {
                         continue;
                     }

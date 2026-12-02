@@ -140,6 +140,20 @@ impl InputBridge {
                         return Some(event);
                     };
 
+                    if let NativeInputEvent::Key {
+                        code,
+                        pressed,
+                        character,
+                    } = &native
+                    {
+                        tracing::debug!(
+                            %code,
+                            %pressed,
+                            character = character.as_deref().unwrap_or_default(),
+                            "captured key"
+                        );
+                    }
+
                     if callback_bridge.consume_injected(&native) {
                         return Some(event);
                     }
@@ -194,7 +208,7 @@ impl InputBridge {
         } = &event
         {
             if *pressed {
-                if let Some(character) = character {
+                if let Some(character) = character.as_ref().filter(|text| replays_as_text(text)) {
                     let Some(key) = rdev_key(code) else {
                         return Err("unsupported key".into());
                     };
@@ -203,9 +217,10 @@ impl InputBridge {
                     // input method interpreting the stroke, which is what
                     // makes a Chinese or Japanese keyboard layout usable on
                     // the other computer.
-                    rdev::simulate_key_with_text(key, character)
+                    rdev::simulate_key_with_text(key, character.as_str())
                         .map_err(|error| format!("input injection failed: {error:?}"))?;
                     self.character_keys.lock().insert(code.clone());
+                    tracing::debug!(%code, %character, "injected key as text");
                     return Ok(());
                 }
             } else {
@@ -216,6 +231,14 @@ impl InputBridge {
                     return Ok(());
                 }
             }
+        }
+        if let NativeInputEvent::Key {
+            code,
+            pressed,
+            character,
+        } = &event
+        {
+            tracing::debug!(%code, %pressed, character = character.as_deref().unwrap_or_default(), "injected key");
         }
         let Some(rdev_event) = to_rdev(&event) else {
             return Err("unsupported input event".into());
@@ -337,6 +360,17 @@ fn from_rdev(event: &rdev::Event) -> Option<NativeInputEvent> {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn rdev_key(code: &str) -> Option<rdev::Key> {
     serde_json::from_value(serde_json::Value::String(code.to_string())).ok()
+}
+
+/// Decides whether a character may be replayed as text.
+///
+/// Printable characters are sent as text, so that the input method of the
+/// other computer does not compose them again. Control characters such as the
+/// backspace or the return are sent as the physical key instead: a control
+/// character that arrives without its key code is ignored by many windows.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn replays_as_text(character: &str) -> bool {
+    !character.is_empty() && !character.chars().any(char::is_control)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -618,7 +652,7 @@ pub fn hid_to_key_name(usage: u16) -> Option<String> {
 mod tests {
     use super::{
         NativeInputEvent, events_match, hid_to_key_name, is_emergency_release, key_name_to_hid,
-        update_pressed_keys,
+        replays_as_text, update_pressed_keys,
     };
     use std::collections::HashSet;
 
@@ -665,6 +699,21 @@ mod tests {
             character: None,
         };
         assert!(is_emergency_release(&escape, &keys));
+    }
+
+    #[test]
+    fn printable_characters_are_replayed_as_text() {
+        assert!(replays_as_text("a"));
+        assert!(replays_as_text("你"));
+        assert!(replays_as_text(" "));
+    }
+
+    #[test]
+    fn control_characters_use_the_physical_key() {
+        assert!(!replays_as_text("\u{8}"));
+        assert!(!replays_as_text("\r"));
+        assert!(!replays_as_text("\t"));
+        assert!(!replays_as_text(""));
     }
 
     #[test]
