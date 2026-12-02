@@ -56,7 +56,10 @@ function formatSums(assets) {
 
 /// Derives the platform and architecture of an asset from its file name.
 function describeAsset(name) {
-  const match = /^InputMesh-v(?<version>[0-9][^-]*)-(?<platform>[a-z]+)-(?<arch>[a-z0-9]+)\.(?<extension>[a-z0-9.]+)$/.exec(name);
+  // The installer of Windows carries an extra word, for example
+  // "InputMesh-v0.1.7-windows-x64-setup.exe". The architecture ends before
+  // that word, so the name allows any number of extra parts.
+  const match = /^InputMesh-v(?<version>[0-9][^-]*)-(?<platform>[a-z]+)-(?<arch>[a-z0-9]+)(?<suffix>(?:-[a-z0-9]+)*)\.(?<extension>[a-z0-9.]+)$/.exec(name);
   if (!match?.groups) {
     throw new Error("unrecognised release asset name: " + name);
   }
