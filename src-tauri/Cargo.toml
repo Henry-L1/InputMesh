@@ -43,6 +43,7 @@ rdev = { version = "0.5.3", features = ["serialize", "unstable_grab"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winapi = { version = "0.3.9", features = [
+    "handleapi",
     "processthreadsapi",
     "securitybaseapi",
     "shellapi",

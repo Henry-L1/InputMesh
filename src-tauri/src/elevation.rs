@@ -35,12 +35,13 @@ pub fn relaunch_as_admin() -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr};
+    use std::{os::windows::ffi::OsStrExt, ptr};
 
+    use winapi::ctypes::c_void;
+    use winapi::um::handleapi::CloseHandle;
     use winapi::um::processthreadsapi::{GetCurrentProcess, OpenProcessToken};
     use winapi::um::securitybaseapi::GetTokenInformation;
     use winapi::um::shellapi::ShellExecuteW;
-    use winapi::um::winbase::CloseHandle;
     use winapi::um::winnt::{TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 
     /// The command that asks Windows for administrator rights.
@@ -58,13 +59,13 @@ mod windows {
             let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
             let mut size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
             let known = GetTokenInformation(
-                *token,
+                token,
                 TokenElevation,
                 &mut elevation as *mut TOKEN_ELEVATION as *mut c_void,
                 size,
                 &mut size,
             );
-            CloseHandle(*token);
+            CloseHandle(token);
             known != 0 && elevation.TokenIsElevated != 0
         }
     }
@@ -92,7 +93,10 @@ mod windows {
         }
     }
 
-    fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
-        text.encode_wide().chain(std::iter::once(0)).collect()
+    fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+        text.as_ref()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 }
