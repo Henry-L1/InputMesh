@@ -41,8 +41,7 @@ pub fn log_file_path() -> Option<PathBuf> {
 pub fn init() {
     let console_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| CONSOLE_TARGETS.into());
-    let file_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| FILE_TARGETS.into());
+    let file_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| FILE_TARGETS.into());
 
     let console = fmt::layer().with_target(false).compact();
 
