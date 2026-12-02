@@ -102,7 +102,7 @@ mod imp {
         for attempt in 0..OPEN_ATTEMPTS {
             // SAFETY: The clipboard is closed again before the next attempt.
             if unsafe { OpenClipboard(ptr::null_mut()) } == 0 {
-                thread::sleep(Duration::from_millis(20 * (attempt + 1)));
+                thread::sleep(Duration::from_millis(20 * (attempt as u64 + 1)));
                 continue;
             }
             let value = action();
