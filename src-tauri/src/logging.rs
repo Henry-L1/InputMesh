@@ -19,6 +19,15 @@ use tracing_subscriber::{EnvFilter, Layer, fmt, layer::SubscriberExt, util::Subs
 /// running session cannot fill the user's disk.
 const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
+/// The tracing targets of the application.
+///
+/// The library crate is called inputmesh_lib and the binary that starts it is
+/// called inputmesh. A filter directive only matches a target when the module
+/// path continues with a colon, so both names have to be listed for the events
+/// of the application to be recorded.
+const CONSOLE_TARGETS: &str = "inputmesh_lib=info,inputmesh=info,warn";
+const FILE_TARGETS: &str = "inputmesh_lib=debug,inputmesh=debug,warn";
+
 /// Location of the diagnostic log file.
 pub fn log_file_path() -> Option<PathBuf> {
     let project = directories::ProjectDirs::from("com", "InputMesh", "InputMesh")?;
@@ -31,9 +40,9 @@ pub fn log_file_path() -> Option<PathBuf> {
 /// debug level that is needed to follow the pointer and keyboard routing.
 pub fn init() {
     let console_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| "inputmesh=info,warn".into());
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| CONSOLE_TARGETS.into());
     let file_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| "inputmesh=debug,warn".into());
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| FILE_TARGETS.into());
 
     let console = fmt::layer().with_target(false).compact();
 
@@ -78,4 +87,64 @@ fn open_log_file(path: &std::path::Path) -> Option<File> {
     let mut file = file;
     let _ = writeln!(file, "--- InputMesh log started ---");
     Some(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Buffer {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> fmt::MakeWriter<'a> for Buffer {
+        type Writer = Buffer;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            Buffer(self.0.clone())
+        }
+    }
+
+    fn captured(filter: &str, emit: impl FnOnce()) -> bool {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry()
+            .with(
+                fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(Buffer(out.clone())),
+            )
+            .with(EnvFilter::new(filter));
+        tracing::subscriber::with_default(subscriber, emit);
+        !out.lock().unwrap().is_empty()
+    }
+
+    #[test]
+    fn default_filters_capture_the_own_events() {
+        assert!(captured(CONSOLE_TARGETS, || {
+            tracing::info!(target: "inputmesh_lib::runtime", "probe")
+        }));
+        assert!(captured(CONSOLE_TARGETS, || {
+            tracing::info!(target: "inputmesh_lib::input::mod", "probe")
+        }));
+        assert!(captured(CONSOLE_TARGETS, || {
+            tracing::info!(target: "inputmesh", "probe")
+        }));
+        assert!(captured(FILE_TARGETS, || {
+            tracing::info!(target: "inputmesh_lib::runtime", "probe")
+        }));
+        assert!(captured(FILE_TARGETS, || {
+            tracing::info!(target: "inputmesh", "probe")
+        }));
+    }
 }

@@ -18,6 +18,11 @@ The project does not attempt to protect a computer after its operating system or
 - Revoke peers you no longer use.
 - Treat the local identity/config file as sensitive; it contains a private Noise key.
 - Keep the emergency shortcut `Ctrl + Alt + Esc` available.
+- The shared clipboard carries plain text over the encrypted session. Switch the
+  option off when copied text should stay on the computer that copied it.
+- On Windows, InputMesh asks for administrator rights so that it can control
+  windows that were opened with administrator rights. Run the elevated instance
+  only on computers you trust.
 
 ## Dependency auditing
 
