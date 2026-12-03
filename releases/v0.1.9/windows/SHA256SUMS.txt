@@ -1,0 +1,3 @@
+c08249f2cce89dd64eb40e9582dd4abd400d2b40865e586c9b45fc3dffa656d6  InputMesh-v0.1.9-windows-x64-setup.exe
+a370616045c48f5eb0e7d25ce7f40d7d16092a3cf7ea81a55d872a8efd7a7bda  InputMesh-v0.1.9-windows-x64.msi
+39f8729df75833cd1c0e6cb5c86e79b1cd4de46aed7ed79c1507591040888c83  InputMesh-v0.1.9-windows-x64.sha256
