@@ -5,7 +5,7 @@ use std::{
         Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use directories::ProjectDirs;
@@ -42,6 +42,13 @@ use crate::{
 const SNAPSHOT_EVENT: &str = "snapshot://updated";
 const MAX_LOG_ENTRIES: usize = 120;
 const CONTROL_LEASE_MS: u32 = 5_000;
+/// The shortest time between two pointer messages.
+///
+/// The mouse of the system reports many events per second. The other
+/// computer follows the pointer with a message, and sending every single
+/// event would keep both computers busy without making the pointer any
+/// smoother. A quarter of a second is more than a screen shows.
+const POINTER_SEND_INTERVAL: Duration = Duration::from_millis(4);
 
 #[derive(Debug, Clone, Copy)]
 struct NativeScreenBounds {
@@ -93,6 +100,12 @@ struct ControlState {
     remote_pressed_keys: HashSet<String>,
     remote_pressed_buttons: HashSet<String>,
     remote_wheel_remainder: (f64, f64),
+    /// The pointer position that still has to be sent to the other computer.
+    /// The mouse of the system reports far more events than the other
+    /// computer can use, so the position is sent at a fixed rate.
+    pointer_send_pending: bool,
+    /// The moment of the last pointer message that was sent.
+    last_pointer_sent: Option<Instant>,
 }
 
 impl ControlState {
@@ -121,6 +134,8 @@ impl ControlState {
             remote_pressed_keys: HashSet::new(),
             remote_pressed_buttons: HashSet::new(),
             remote_wheel_remainder: (0.0, 0.0),
+            pointer_send_pending: false,
+            last_pointer_sent: None,
         }
     }
 
@@ -1361,9 +1376,12 @@ impl AppCore {
         if matches!(&event, NativeInputEvent::Key { .. }) {
             return self.handle_local_keyboard(event, local_id);
         }
-        let settings = self.snapshot.read().settings.clone();
-        let pointer_can_reclaim = settings.take_control_on_local_input
-            || matches!(&event, NativeInputEvent::PointerMoved { .. });
+        // Only the one flag is needed. Copying the whole settings, with its
+        // screen layout, would cost an allocation for every single mouse
+        // event that the system delivers.
+        let take_control_on_local_input = self.snapshot.read().settings.take_control_on_local_input;
+        let pointer_can_reclaim =
+            take_control_on_local_input || matches!(&event, NativeInputEvent::PointerMoved { .. });
         let takeover_pointer = self.local_pointer_for_input(&event, local_id);
         let (claim, releases, claimed_screen_id) = {
             let mut control = self.control.lock();
@@ -1382,6 +1400,8 @@ impl AppCore {
                 control.last_remote_sequence = 0;
                 control.pointer_parking = None;
                 control.remote_wheel_remainder = (0.0, 0.0);
+                control.pointer_send_pending = false;
+                control.last_pointer_sent = None;
                 if taking_over {
                     control.pointer.clone_from(&takeover_pointer);
                 }
@@ -1605,7 +1625,13 @@ impl AppCore {
                 }
                 drop(control);
 
-                self.set_active_screen_if_changed(&target.screen_id);
+                // The active screen only changes when the pointer crosses an
+                // edge. Repeating the check for every mouse event would take
+                // the lock of the snapshot and wake the user interface for
+                // nothing, and a busy interface slows the mouse down.
+                if previous_screen != target.screen_id {
+                    self.set_active_screen_if_changed(&target.screen_id);
+                }
                 if let Some((parking_x, parking_y)) = parking {
                     // SendInput invokes the Windows low-level hook
                     // synchronously. Calling it from inside the hook callback
@@ -1649,15 +1675,18 @@ impl AppCore {
                     }
                     false
                 } else if let Some(owner) = target_owner {
-                    let Some(screen) = self.topology.read().screen(&target.screen_id).cloned()
-                    else {
-                        return false;
+                    let (screen_width, screen_height) = {
+                        let topology = self.topology.read();
+                        let Some(screen) = topology.screen(&target.screen_id) else {
+                            return false;
+                        };
+                        (screen.width, screen.height)
                     };
                     let normalized_x = (target.x
-                        / f64::from(screen.width.saturating_sub(1).max(1)))
+                        / f64::from(screen_width.saturating_sub(1).max(1)))
                     .clamp(0.0, 1.0);
                     let normalized_y = (target.y
-                        / f64::from(screen.height.saturating_sub(1).max(1)))
+                        / f64::from(screen_height.saturating_sub(1).max(1)))
                     .clamp(0.0, 1.0);
                     if previous_screen != target.screen_id {
                         let claim_result = self.send_to(
@@ -1687,6 +1716,29 @@ impl AppCore {
                             focus_error = ?focus_result.err(),
                             "sent remote pointer focus transition"
                         );
+                    }
+                    // The mouse of the system reports far more events than the
+                    // other computer can follow. The position is therefore
+                    // sent at a fixed rate. Every message carries the place
+                    // that the mouse has reached, so a skipped message only
+                    // means that the other computer sees fewer, but evenly
+                    // spaced, steps.
+                    let due = {
+                        let mut control = self.control.lock();
+                        let now = Instant::now();
+                        let due = control
+                            .last_pointer_sent
+                            .is_none_or(|sent| now.duration_since(sent) >= POINTER_SEND_INTERVAL);
+                        if due {
+                            control.last_pointer_sent = Some(now);
+                            control.pointer_send_pending = false;
+                        } else {
+                            control.pointer_send_pending = true;
+                        }
+                        due
+                    };
+                    if !due {
+                        return true;
                     }
                     if self
                         .send_to(
@@ -1726,12 +1778,20 @@ impl AppCore {
                 let Some(input_event) = native_to_wire(other, &mut control.pressed_hid) else {
                     return false;
                 };
+                // A click uses the place where the pointer stands on the
+                // other computer. The position that is still waiting has to
+                // be sent before the click, otherwise the click lands at an
+                // older place.
+                let pending_pointer = self.build_pending_pointer_message(&mut control, owner);
                 let message = WireMessage::new(Message::Input(Input {
                     lease_id: control.lease_id.clone(),
                     sequence: control.next_sequence(),
                     event: input_event,
                 }));
                 drop(control);
+                if let Some(pointer_message) = pending_pointer {
+                    let _ = self.send_to(owner, pointer_message);
+                }
                 if self.send_to(owner, message).is_err() {
                     self.reset_control_to_local();
                     false
@@ -1740,6 +1800,44 @@ impl AppCore {
                 }
             }
         }
+    }
+
+    /// Builds the message for the pointer position that is still waiting.
+    ///
+    /// The mouse reports far more events than the other computer can follow,
+    /// so the position is sent at a fixed rate. A click uses the place where
+    /// the pointer stands, and that place is sent before the click.
+    fn build_pending_pointer_message(
+        &self,
+        control: &mut ControlState,
+        owner: DeviceId,
+    ) -> Option<WireMessage> {
+        if !control.pointer_send_pending {
+            return None;
+        }
+        let pointer = control.pointer.clone()?;
+        let (width, height) = {
+            let topology = self.topology.read();
+            let screen = topology.screen(&pointer.screen_id)?;
+            (screen.width, screen.height)
+        };
+        let normalized_x = (pointer.x / f64::from(width.saturating_sub(1).max(1))).clamp(0.0, 1.0);
+        let normalized_y = (pointer.y / f64::from(height.saturating_sub(1).max(1))).clamp(0.0, 1.0);
+        let sequence = control.next_sequence();
+        let lease_id = control.lease_id.clone();
+        let screen_id = pointer.screen_id.clone();
+        control.pointer_send_pending = false;
+        control.last_pointer_sent = Some(Instant::now());
+        let _ = owner;
+        Some(WireMessage::new(Message::Input(Input {
+            lease_id,
+            sequence,
+            event: InputEvent::PointerMoveNormalized(PointerMoveNormalized {
+                screen_id,
+                x: normalized_x,
+                y: normalized_y,
+            }),
+        })))
     }
 
     /// Keyboard events never acquire the mouse lease. The logical pointer is
@@ -2808,6 +2906,71 @@ mod tests {
             fingerprint(&[0; 32]),
             "6668 7AAD F862 BD77 6C8F C18B 8E9F 8E20"
         );
+    }
+
+    #[test]
+    fn a_shortcut_reaches_the_other_computer_as_a_key_stroke() {
+        // Control and space switch the input method on the other computer.
+        // The space therefore has to arrive as a key and not as a text, or
+        // the input method of the other computer never sees the shortcut.
+        let mut pressed = HashSet::new();
+        let control = native_to_wire(
+            NativeInputEvent::Key {
+                code: "ControlLeft".into(),
+                pressed: true,
+                character: None,
+            },
+            &mut pressed,
+        )
+        .expect("the control key is part of the keyboard");
+        assert!(matches!(
+            control,
+            InputEvent::Key(KeyInput {
+                character: None,
+                ..
+            })
+        ));
+
+        let space = native_to_wire(
+            NativeInputEvent::Key {
+                code: "Space".into(),
+                pressed: true,
+                character: Some(" ".into()),
+            },
+            &mut pressed,
+        )
+        .expect("the space key is part of the keyboard");
+        assert!(
+            matches!(
+                space,
+                InputEvent::Key(KeyInput {
+                    character: None,
+                    ..
+                })
+            ),
+            "the space of the shortcut must not be sent as text"
+        );
+    }
+
+    #[test]
+    fn plain_text_keeps_its_character() {
+        let mut pressed = HashSet::new();
+        let letter = native_to_wire(
+            NativeInputEvent::Key {
+                code: "KeyA".into(),
+                pressed: true,
+                character: Some("a".into()),
+            },
+            &mut pressed,
+        )
+        .expect("the letter key is part of the keyboard");
+        assert!(matches!(
+            letter,
+            InputEvent::Key(KeyInput {
+                character: Some(character),
+                ..
+            }) if character == "a"
+        ));
     }
 
     #[test]

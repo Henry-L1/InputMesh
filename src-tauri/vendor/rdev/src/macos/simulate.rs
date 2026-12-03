@@ -1,6 +1,6 @@
 use crate::rdev::{Button, EventType, SimulateError};
 use core_graphics::event::{
-    CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, ScrollEventUnit,
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, ScrollEventUnit,
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
@@ -15,6 +15,33 @@ use crate::rdev::Key;
 
 lazy_static! {
     static ref PRESSED_MOUSE_BUTTONS: Mutex<HashSet<Button>> = Mutex::new(HashSet::new());
+    /// The modifier keys that this process has injected and that are still
+    /// held down.
+    ///
+    /// macOS reads the modifier state of an event from its flags and not
+    /// from the state of the event source. A source that is created for the
+    /// HID system only knows the modifiers of the real keyboard, so an
+    /// injected control key would never reach the following key stroke.
+    static ref PRESSED_MODIFIERS: Mutex<HashSet<Key>> = Mutex::new(HashSet::new());
+}
+
+/// The flag that a modifier key adds to the events that follow it.
+fn modifier_flag(key: Key) -> Option<CGEventFlags> {
+    Some(match key {
+        Key::ControlLeft | Key::ControlRight => CGEventFlags::CGEventFlagControl,
+        Key::ShiftLeft | Key::ShiftRight => CGEventFlags::CGEventFlagShift,
+        Key::Alt | Key::AltGr => CGEventFlags::CGEventFlagAlternate,
+        Key::MetaLeft | Key::MetaRight => CGEventFlags::CGEventFlagCommand,
+        _ => return None,
+    })
+}
+
+/// Collects the flags of all modifier keys that are currently held down.
+fn modifier_flags(modifiers: &HashSet<Key>) -> CGEventFlags {
+    modifiers
+        .iter()
+        .filter_map(|key| modifier_flag(*key))
+        .fold(CGEventFlags::CGEventFlagNull, |flags, flag| flags | flag)
 }
 
 fn mouse_move_event_type(pressed: &HashSet<Button>) -> (CGEventType, CGMouseButton) {
@@ -33,15 +60,20 @@ unsafe fn convert_native_with_source(
     event_type: &EventType,
     source: CGEventSource,
     pressed_buttons: &HashSet<Button>,
+    flags: CGEventFlags,
 ) -> Option<CGEvent> {
     match event_type {
         EventType::KeyPress(key) => {
             let code = code_from_key(*key)?;
-            CGEvent::new_keyboard_event(source, code, true).ok()
+            let event = CGEvent::new_keyboard_event(source, code, true).ok()?;
+            event.set_flags(flags);
+            Some(event)
         }
         EventType::KeyRelease(key) => {
             let code = code_from_key(*key)?;
-            CGEvent::new_keyboard_event(source, code, false).ok()
+            let event = CGEvent::new_keyboard_event(source, code, false).ok()?;
+            event.set_flags(flags);
+            Some(event)
         }
         EventType::ButtonPress(button) => {
             let point = get_current_mouse_location()?;
@@ -97,15 +129,34 @@ pub fn simulate(event_type: &EventType) -> Result<(), SimulateError> {
         let mut pressed = PRESSED_MOUSE_BUTTONS
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let mut modifiers = PRESSED_MODIFIERS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        // The flags of an event carry the modifiers that are held down. A
+        // key that is injected while a modifier is pressed therefore has to
+        // carry that modifier, otherwise the receiving application sees a
+        // plain key stroke. This is what makes shortcuts such as
+        // control+space or command+c work on the other computer.
+        if let EventType::KeyPress(key) = event_type {
+            if modifier_flag(*key).is_some() {
+                modifiers.insert(*key);
+            }
+        }
+        let flags = modifier_flags(&modifiers);
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
             .map_err(|_| SimulateError)?;
-        if let Some(cg_event) = convert_native_with_source(event_type, source, &pressed) {
+        if let Some(cg_event) = convert_native_with_source(event_type, source, &pressed, flags) {
             cg_event.set_integer_value_field(
                 core_graphics::event::EventField::EVENT_SOURCE_USER_DATA,
                 SYNTHETIC_EVENT_MARKER,
             );
             cg_event.post(CGEventTapLocation::HID);
             match event_type {
+                EventType::KeyRelease(key) => {
+                    // The release still carries the flag of the key that is
+                    // released, so the set is cleaned up afterwards.
+                    modifiers.remove(key);
+                }
                 EventType::ButtonPress(button) => {
                     pressed.insert(*button);
                 }
@@ -131,12 +182,17 @@ pub fn simulate_key_with_text(key: Key, text: &str) -> Result<(), SimulateError>
     if text.is_empty() {
         return Err(SimulateError);
     }
+    let modifiers = PRESSED_MODIFIERS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let flags = modifier_flags(&modifiers);
     let source =
         CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|_| SimulateError)?;
     let code = code_from_key(key).ok_or(SimulateError)?;
     for is_down in [true, false] {
         let event = CGEvent::new_keyboard_event(source.clone(), code, is_down)
             .map_err(|_| SimulateError)?;
+        event.set_flags(flags);
         event.set_integer_value_field(
             core_graphics::event::EventField::EVENT_SOURCE_USER_DATA,
             SYNTHETIC_EVENT_MARKER,
