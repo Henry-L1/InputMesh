@@ -188,6 +188,29 @@ pub struct SharingSettings {
     /// Shares copied text with the other computer.
     #[serde(default = "default_true")]
     pub sync_clipboard: bool,
+    /// How the keys are handed over to the other computer.
+    #[serde(default)]
+    pub key_input_mode: KeyInputMode,
+}
+
+/// The way the keyboard is shared with the other computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyInputMode {
+    /// The text that the input method of this computer produced is sent.
+    /// The other computer receives the finished text and its own input method
+    /// never sees the key strokes.
+    Text,
+    /// The key strokes are sent as they are. The input method of the other
+    /// computer receives them and can compose them, which is what makes it
+    /// possible to switch and use the input method of the other computer.
+    Raw,
+}
+
+impl Default for KeyInputMode {
+    fn default() -> Self {
+        KeyInputMode::Text
+    }
 }
 
 impl Default for SharingSettings {
@@ -196,6 +219,7 @@ impl Default for SharingSettings {
             take_control_on_local_input: true,
             launch_at_login: false,
             sync_clipboard: true,
+            key_input_mode: KeyInputMode::default(),
         }
     }
 }

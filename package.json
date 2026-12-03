@@ -2,7 +2,7 @@
   "name": "inputmesh",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "type": "module",
   "scripts": {
     "dev": "vite",

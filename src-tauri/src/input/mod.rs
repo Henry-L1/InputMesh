@@ -61,6 +61,59 @@ pub struct InputBridge {
     /// press already carries its own release, so the separate release event
     /// of the peer is dropped.
     character_keys: Mutex<HashSet<String>>,
+    /// How long the handling of a captured event took. The numbers show
+    /// whether the system keeps up with the mouse: a handler that needs
+    /// longer than the interval between two mouse events makes the system
+    /// merge them, and the pointer on the other computer then moves in
+    /// jumps.
+    tap_timing: Mutex<TapTiming>,
+}
+
+#[derive(Debug, Default)]
+struct TapTiming {
+    events: u64,
+    total: Duration,
+    slowest: Duration,
+    slow_events: u64,
+    reported_at: Option<Instant>,
+}
+
+impl TapTiming {
+    /// Records the duration of one handled event and writes a summary to the
+    /// log every few seconds.
+    fn record(&mut self, elapsed: Duration) {
+        self.events += 1;
+        self.total += elapsed;
+        if elapsed > self.slowest {
+            self.slowest = elapsed;
+        }
+        if elapsed > Duration::from_millis(1) {
+            self.slow_events += 1;
+        }
+        let now = Instant::now();
+        let due = self
+            .reported_at
+            .is_none_or(|reported| now.duration_since(reported) >= Duration::from_secs(2));
+        if due {
+            self.reported_at = Some(now);
+            let average = if self.events == 0 {
+                Duration::ZERO
+            } else {
+                self.total / self.events as u32
+            };
+            tracing::debug!(
+                events = self.events,
+                average_micros = average.as_micros() as u64,
+                slowest_micros = self.slowest.as_micros() as u64,
+                slow_events = self.slow_events,
+                "input tap statistics"
+            );
+            self.events = 0;
+            self.total = Duration::ZERO;
+            self.slowest = Duration::ZERO;
+            self.slow_events = 0;
+        }
+    }
 }
 
 impl InputBridge {
@@ -72,6 +125,7 @@ impl InputBridge {
             cursor_hidden: AtomicBool::new(false),
             injected_events: Mutex::new(VecDeque::new()),
             character_keys: Mutex::new(HashSet::new()),
+            tap_timing: Mutex::new(TapTiming::default()),
         })
     }
 
@@ -167,8 +221,14 @@ impl InputBridge {
                     }
                     drop(pressed);
 
+                    let started = Instant::now();
                     let suppress =
                         callback_bridge.enabled.load(Ordering::Acquire) && handler(native);
+                    let elapsed = started.elapsed();
+                    let mut timing = callback_bridge.tap_timing.lock();
+                    {
+                        timing.record(elapsed);
+                    }
                     if suppress { None } else { Some(event) }
                 });
                 if let Err(error) = result {
