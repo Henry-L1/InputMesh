@@ -1,8 +1,11 @@
+mod clipboard;
 mod commands;
 pub mod config;
 pub mod crypto;
 mod discovery;
+mod elevation;
 mod input;
+mod logging;
 pub mod model;
 mod network;
 pub mod protocol;
@@ -10,14 +13,7 @@ mod runtime;
 pub mod topology;
 
 pub fn run() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "inputmesh=info,warn".into()),
-        )
-        .with_target(false)
-        .compact()
-        .init();
+    logging::init();
 
     tauri::Builder::default()
         .setup(runtime::setup)
@@ -31,6 +27,7 @@ pub fn run() {
             commands::reject_peer,
             commands::open_permission_settings,
             commands::refresh_discovery,
+            commands::relaunch_as_admin,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run InputMesh");

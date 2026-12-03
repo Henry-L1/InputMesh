@@ -260,6 +260,29 @@ function App() {
             />
           )}
 
+          {snapshot.elevation.required && !snapshot.elevation.elevated && (
+            <section className="permission-banner" role="alert">
+              <span className="permission-banner__icon"><ShieldAlert size={20} /></span>
+              <div>
+                <strong>需要管理员权限</strong>
+                <p>{snapshot.elevation.helpText}</p>
+              </div>
+              <button
+                type="button"
+                className="button button--warning"
+                disabled={busy === "elevation"}
+                onClick={() => run("elevation", api.relaunchAsAdmin)}
+              >
+                {busy === "elevation" ? (
+                  <LoaderCircle className="spin" size={15} />
+                ) : (
+                  <ShieldCheck size={15} />
+                )}
+                以管理员身份重启
+              </button>
+            </section>
+          )}
+
           {page === "layout" && (
             <LayoutPage
               snapshot={snapshot}
@@ -293,7 +316,7 @@ function App() {
             <PageSection
               eyebrow="偏好设置"
               title="让跨屏切换更顺手"
-              description="调整边缘触发手感和系统启动行为，这些设置会同步到本机服务。"
+              description="选择键鼠共享的行为，这些设置会同步到本机服务。"
             >
               <SettingsPanel
                 settings={snapshot.settings}

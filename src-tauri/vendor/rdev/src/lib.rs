@@ -228,21 +228,30 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use crate::macos::Keyboard;
 #[cfg(target_os = "macos")]
-use crate::macos::{display_size as _display_size, listen as _listen, simulate as _simulate};
+use crate::macos::{
+    display_size as _display_size, listen as _listen, simulate as _simulate,
+    simulate_key_with_text as _simulate_key_with_text,
+};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub use crate::linux::Keyboard;
 #[cfg(target_os = "linux")]
-use crate::linux::{display_size as _display_size, listen as _listen, simulate as _simulate};
+use crate::linux::{
+    display_size as _display_size, listen as _listen, simulate as _simulate,
+    simulate_key_with_text as _simulate_key_with_text,
+};
 
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
 pub use crate::windows::Keyboard;
 #[cfg(target_os = "windows")]
-use crate::windows::{display_size as _display_size, listen as _listen, simulate as _simulate};
+use crate::windows::{
+    display_size as _display_size, listen as _listen, simulate as _simulate,
+    simulate_key_with_text as _simulate_key_with_text,
+};
 
 /// Listening to global events. Caveat: On MacOS, you require the listen
 /// loop needs to be the primary app (no fork before) and need to have accessibility
@@ -306,6 +315,15 @@ where
 /// ```
 pub fn simulate(event_type: &EventType) -> Result<(), SimulateError> {
     _simulate(event_type)
+}
+
+/// Simulates a key press that carries an explicit character.
+///
+/// The character is delivered to the focused window together with the key
+/// stroke, so the input method of that window cannot reinterpret the stroke
+/// as a composition.
+pub fn simulate_key_with_text(key: Key, text: &str) -> Result<(), SimulateError> {
+    _simulate_key_with_text(key, text)
 }
 
 /// Returns the size in pixels of the main screen.

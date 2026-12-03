@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use crate::macos::keycodes::code_from_key;
 use crate::macos::SYNTHETIC_EVENT_MARKER;
+use crate::rdev::Key;
 
 lazy_static! {
     static ref PRESSED_MOUSE_BUTTONS: Mutex<HashSet<Button>> = Mutex::new(HashSet::new());
@@ -118,6 +119,32 @@ pub fn simulate(event_type: &EventType) -> Result<(), SimulateError> {
             Err(SimulateError)
         }
     }
+}
+
+/// Posts a key press that carries an explicit character.
+///
+/// The character travels with the event, so the receiving application
+/// inserts it directly. A key press without a character is interpreted by the
+/// active input method, which can turn a plain sequence of letters into a
+/// pinyin composition instead of the text that was typed.
+pub fn simulate_key_with_text(key: Key, text: &str) -> Result<(), SimulateError> {
+    if text.is_empty() {
+        return Err(SimulateError);
+    }
+    let source =
+        CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|_| SimulateError)?;
+    let code = code_from_key(key).ok_or(SimulateError)?;
+    for is_down in [true, false] {
+        let event = CGEvent::new_keyboard_event(source.clone(), code, is_down)
+            .map_err(|_| SimulateError)?;
+        event.set_integer_value_field(
+            core_graphics::event::EventField::EVENT_SOURCE_USER_DATA,
+            SYNTHETIC_EVENT_MARKER,
+        );
+        event.set_string(text);
+        event.post(CGEventTapLocation::HID);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

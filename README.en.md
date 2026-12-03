@@ -146,6 +146,8 @@ The first release targets:
 - Automatic display enumeration with draggable placement and per-display enable/disable.
 - Forwarding of mouse, wheel, and keyboard events after crossing a display edge. Keyboard events use physical key positions (USB HID usages) and are interpreted with the receiving computer's own keyboard layout; input-method layouts are not synchronized.
 - Local physical input taking control according to a most-recent-user-wins policy.
+- Keyboard events carry the character that the key produced, and the receiving computer hands that character straight to the focused window so its own input method cannot reinterpret it.
+- Plain text from the clipboard is shared between the two computers and can be switched off in the preferences.
 - `Ctrl + Alt + Esc` as the local emergency release shortcut.
 
 ```text
@@ -184,8 +186,8 @@ See [platforms/windows](platforms/windows/README.md) and [platforms/macos](platf
 ## Current limitations
 
 - An operating system fundamentally has one system pointer. Multiple keyboards and mice are represented by a most-recent-real-input ownership policy, not multiple independent cursors.
-- Clipboard, files, audio, and video are not forwarded.
-- A normal user process does not control the Windows UAC secure desktop or the macOS login window.
+- Only plain text from the clipboard is shared. Files, audio, and video are not forwarded.
+- A normal user process does not control the Windows UAC secure desktop or the macOS login window. A window that was opened with administrator rights needs InputMesh to run elevated as well, and the application offers to restart itself in that case.
 - Every release candidate still needs validation on real Windows and Mac hardware. Unit tests on one machine cannot replace testing system permissions, sleep and wake, firewalls, and Wi-Fi latency.
 
 ## Related projects

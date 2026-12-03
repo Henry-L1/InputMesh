@@ -11,10 +11,11 @@ use winapi::shared::ntdef::LONG;
 use winapi::shared::windef::HHOOK;
 use winapi::um::errhandlingapi::GetLastError;
 use winapi::um::winuser::{
-    SetWindowsHookExA, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, WHEEL_DELTA, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    GetKeyboardLayout, GetKeyboardState, SetWindowsHookExA, ToUnicodeEx, KBDLLHOOKSTRUCT,
+    MSLLHOOKSTRUCT, WHEEL_DELTA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+    WM_XBUTTONUP,
 };
 pub const TRUE: i32 = 1;
 pub const FALSE: i32 = 0;
@@ -129,6 +130,45 @@ pub unsafe fn convert(param: WPARAM, lpdata: LPARAM) -> Option<EventType> {
         }
         _ => None,
     }
+}
+
+/// Translates a physical key press into the character it produces on the
+/// active keyboard layout. Modifier keys and keys without a character return
+/// `None`.
+pub unsafe fn to_unicode(vk: DWORD, scan: DWORD) -> Option<String> {
+    let mut state = [0u8; 256];
+    if GetKeyboardState(state.as_mut_ptr()) == 0 {
+        return None;
+    }
+    let layout = GetKeyboardLayout(0);
+    let mut buffer = [0u16; 8];
+    let count = ToUnicodeEx(
+        vk,
+        scan,
+        state.as_ptr(),
+        buffer.as_mut_ptr(),
+        buffer.len() as i32,
+        0,
+        layout,
+    );
+    if count > 0 {
+        return Some(String::from_utf16_lossy(&buffer[..count as usize]));
+    }
+    if count < 0 {
+        // A dead key is pending in the layout. Repeating the lookup consumes
+        // it so that the next key is translated on its own.
+        let mut discard = [0u16; 8];
+        ToUnicodeEx(
+            vk,
+            scan,
+            state.as_ptr(),
+            discard.as_mut_ptr(),
+            discard.len() as i32,
+            0,
+            layout,
+        );
+    }
+    None
 }
 
 type RawCallback = unsafe extern "system" fn(code: c_int, param: WPARAM, lpdata: LPARAM) -> LRESULT;

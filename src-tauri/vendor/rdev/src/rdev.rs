@@ -262,6 +262,12 @@ pub struct Event {
     pub time: SystemTime,
     pub name: Option<String>,
     pub event_type: EventType,
+    /// The character that a key press produced, when the operating system
+    /// reports one. The value already takes the active modifiers and the
+    /// active keyboard layout into account, so it can be replayed on another
+    /// computer without going through that computer's input method again.
+    #[cfg_attr(feature = "serialize", serde(default))]
+    pub character: Option<String>,
     /// Raw relative pointer movement supplied by the operating system, when
     /// available.
     #[cfg_attr(feature = "serialize", serde(default))]

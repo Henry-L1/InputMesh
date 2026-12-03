@@ -125,6 +125,11 @@ let demoSnapshot: AppSnapshot = {
     requiresAction: true,
     helpText: "允许“输入监控”后，InputMesh 才能把键盘和鼠标事件发送到其他设备。",
   },
+  elevation: {
+    required: false,
+    elevated: true,
+    helpText: "",
+  },
   screens: [...localScreens, ...windowsScreens, ...airScreens, ...offlineScreens],
   peers: [
     {
@@ -163,10 +168,9 @@ let demoSnapshot: AppSnapshot = {
     },
   ],
   settings: {
-    switchDelayMs: 180,
-    edgeResistancePx: 12,
     takeControlOnLocalInput: true,
     launchAtLogin: false,
+    syncClipboard: true,
   },
   logs: [
     {
@@ -384,6 +388,20 @@ export async function refreshDiscovery() {
   return commitDemo(
     (snapshot) => snapshot,
     "已完成一轮局域网设备扫描",
+  );
+}
+
+export async function relaunchAsAdmin() {
+  if (isTauriRuntime) {
+    await invoke("relaunch_as_admin");
+    return getSnapshot();
+  }
+  return commitDemo(
+    (snapshot) => ({
+      ...snapshot,
+      elevation: { ...snapshot.elevation, elevated: true },
+    }),
+    "已以管理员身份重新启动",
   );
 }
 

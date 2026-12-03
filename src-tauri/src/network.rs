@@ -70,6 +70,7 @@ impl LocalNode {
                 "layout-v1".into(),
                 "input-v1".into(),
                 "multi-origin-lease-v1".into(),
+                "clipboard-v1".into(),
             ],
         }))
     }

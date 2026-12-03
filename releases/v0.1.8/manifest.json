@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "status": "draft",
+  "version": "0.1.8",
+  "tag": "v0.1.8",
+  "platforms": {
+    "windows": {
+      "architecture": "x64",
+      "sourceDirectories": [
+        "src-tauri/vendor/rdev/src/windows",
+        "tools/windows"
+      ],
+      "assets": [
+        {
+          "name": "InputMesh-v0.1.8-windows-x64-setup.exe",
+          "sha256": null
+        },
+        {
+          "name": "InputMesh-v0.1.8-windows-x64.msi",
+          "sha256": null
+        }
+      ]
+    },
+    "macos": {
+      "architecture": "arm64",
+      "sourceDirectories": [
+        "src-tauri/vendor/rdev/src/macos",
+        "tools/macos"
+      ],
+      "assets": [
+        {
+          "name": "InputMesh-v0.1.8-macos-arm64.dmg",
+          "sha256": null
+        },
+        {
+          "name": "InputMesh-v0.1.8-macos-arm64.app.zip",
+          "sha256": null
+        }
+      ]
+    }
+  }
+}

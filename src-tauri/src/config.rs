@@ -603,7 +603,7 @@ mod tests {
             "2222222222222222222222222222222222222222222222222222222222222222"
         );
         assert_eq!(value["screenLayout"][0]["screenId"], "peer:display-1");
-        assert_eq!(value["settings"]["switchDelayMs"], 150);
+        assert_eq!(value["settings"]["syncClipboard"], true);
         assert!(value.get("noise_static_private_key").is_none());
     }
 
@@ -648,7 +648,7 @@ mod tests {
 
         let mut second = first.clone();
         second.sharing_enabled = false;
-        second.settings.edge_resistance_px = 27;
+        second.settings.sync_clipboard = false;
         second.trusted_peers.clear();
         second.save_atomic(&path).unwrap();
 

@@ -3,6 +3,7 @@ use crate::macos::keyboard::Keyboard;
 use crate::rdev::{Button, Event, EventType};
 use cocoa::base::id;
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, EventField};
+use foreign_types::ForeignType;
 use lazy_static::lazy_static;
 use std::convert::TryInto;
 use std::os::raw::c_void;
@@ -136,6 +137,12 @@ pub unsafe fn convert(
         _ => None,
     };
     if let Some(event_type) = option_type {
+        let character = matches!(
+            &event_type,
+            EventType::KeyPress(_) | EventType::KeyRelease(_)
+        )
+        .then(|| keyboard_unicode_string(cg_event))
+        .flatten();
         let relative_delta = matches!(
             _type,
             CGEventType::MouseMoved
@@ -157,10 +164,42 @@ pub unsafe fn convert(
             event_type,
             time: SystemTime::now(),
             name,
+            character,
             relative_delta,
             is_synthetic: cg_event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA)
                 == SYNTHETIC_EVENT_MARKER,
         });
     }
     None
+}
+
+extern "C" {
+    /// Reads the characters that a keyboard event carries. The value already
+    /// includes the modifier keys that were held down, so replaying it on
+    /// another computer produces the same text without asking that computer's
+    /// input method to compose it again.
+    fn CGEventKeyboardGetUnicodeString(
+        event: core_graphics::sys::CGEventRef,
+        max_string_length: usize,
+        actual_string_length: *mut usize,
+        unicode_string: *mut u16,
+    );
+}
+
+/// Returns the characters produced by a keyboard event.
+unsafe fn keyboard_unicode_string(cg_event: &CGEvent) -> Option<String> {
+    const CAPACITY: usize = 8;
+    let mut length: usize = 0;
+    let mut buffer = [0u16; CAPACITY];
+    CGEventKeyboardGetUnicodeString(
+        cg_event.as_ptr(),
+        CAPACITY,
+        &mut length,
+        buffer.as_mut_ptr(),
+    );
+    if length == 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buffer[..length.min(CAPACITY)]);
+    (!text.is_empty()).then_some(text)
 }

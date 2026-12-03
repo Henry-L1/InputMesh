@@ -34,6 +34,7 @@ unsafe extern "system" fn raw_callback(code: c_int, param: WPARAM, lpdata: LPARA
                 event_type,
                 time: SystemTime::now(),
                 name,
+                character: None,
                 relative_delta: None,
                 is_synthetic: false,
             };

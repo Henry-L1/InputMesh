@@ -1,4 +1,4 @@
-use crate::rdev::{Button, EventType, SimulateError};
+use crate::rdev::{Button, EventType, Key, SimulateError};
 use crate::windows::common::INPUTMESH_EXTRA_INFO;
 use crate::windows::keycodes::code_from_key;
 use std::convert::TryFrom;
@@ -16,6 +16,9 @@ use winapi::um::winuser::{
 };
 /// Not defined in win32 but define here for clarity
 static KEYEVENTF_KEYDOWN: DWORD = 0;
+/// Sends a character directly instead of a virtual key code. The character
+/// reaches the focused window without the active input method seeing it.
+static KEYEVENTF_UNICODE: DWORD = 0x0004;
 
 fn sim_mouse_event(flags: DWORD, data: DWORD, dx: LONG, dy: LONG) -> Result<(), SimulateError> {
     let mut union: INPUT_u = unsafe { std::mem::zeroed() };
@@ -139,5 +142,50 @@ pub fn simulate(event_type: &EventType) -> Result<(), SimulateError> {
                 normalized_y,
             )
         }
+    }
+}
+
+/// Posts a key press that carries an explicit character.
+///
+/// The character is delivered as a Unicode message, so the input method of
+/// the receiving window cannot reinterpret the key stroke as a composition.
+pub fn simulate_key_with_text(key: Key, text: &str) -> Result<(), SimulateError> {
+    let _ = key;
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.is_empty() {
+        return Err(SimulateError);
+    }
+    for unit in units {
+        sim_unicode_event(unit, false)?;
+        sim_unicode_event(unit, true)?;
+    }
+    Ok(())
+}
+
+fn sim_unicode_event(unit: u16, up: bool) -> Result<(), SimulateError> {
+    let mut union: INPUT_u = unsafe { std::mem::zeroed() };
+    let inner_union = unsafe { union.ki_mut() };
+    *inner_union = KEYBDINPUT {
+        wVk: 0,
+        wScan: unit,
+        dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 },
+        time: 0,
+        dwExtraInfo: INPUTMESH_EXTRA_INFO,
+    };
+    let mut input = [INPUT {
+        type_: INPUT_KEYBOARD,
+        u: union,
+    }; 1];
+    let value = unsafe {
+        SendInput(
+            input.len() as UINT,
+            input.as_mut_ptr(),
+            size_of::<INPUT>() as c_int,
+        )
+    };
+    if value != 1 {
+        Err(SimulateError)
+    } else {
+        Ok(())
     }
 }
