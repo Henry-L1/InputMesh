@@ -1264,45 +1264,56 @@ impl AppCore {
                     let Some(core) = weak.upgrade() else {
                         break;
                     };
-                    let Some(current) = clipboard::change_token() else {
-                        continue;
-                    };
-                    if Some(current) == token {
-                        continue;
+                    // A single broken round must not end the watcher. The
+                    // clipboard of another program can hold data that this
+                    // code does not expect.
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        core.poll_clipboard_change(&mut token);
+                    }));
+                    if result.is_err() {
+                        tracing::warn!("the clipboard watcher ran into an error and continues");
                     }
-                    let enabled = {
-                        let snapshot = core.snapshot.read();
-                        snapshot.sharing_enabled && snapshot.settings.sync_clipboard
-                    };
-                    if !enabled {
-                        // While the sharing is switched off the change is
-                        // dropped, so that nothing is sent later without the
-                        // user asking for it.
-                        token = Some(current);
-                        continue;
-                    }
-                    let Some(text) = clipboard::read_text() else {
-                        // Another program held the clipboard for a moment. The
-                        // change is read again on the next round instead of
-                        // being lost.
-                        tracing::warn!("clipboard could not be read, will retry");
-                        continue;
-                    };
-                    token = Some(current);
-                    if text.is_empty() || text.len() > clipboard::MAX_SHARED_TEXT {
-                        continue;
-                    }
-                    {
-                        let mut shared = core.shared_clipboard.lock();
-                        if shared.as_deref() == Some(text.as_str()) {
-                            continue;
-                        }
-                        *shared = Some(text.clone());
-                    }
-                    tracing::info!(length = text.len(), "clipboard changed, sharing the text");
-                    core.broadcast_clipboard(&text);
                 }
             });
+    }
+
+    /// Reads the clipboard once and shares it when it changed.
+    fn poll_clipboard_change(self: &Arc<Self>, token: &mut Option<u64>) {
+        let Some(current) = clipboard::change_token() else {
+            return;
+        };
+        if Some(current) == *token {
+            return;
+        }
+        let enabled = {
+            let snapshot = self.snapshot.read();
+            snapshot.sharing_enabled && snapshot.settings.sync_clipboard
+        };
+        if !enabled {
+            // While the sharing is switched off the change is dropped, so that
+            // nothing is sent later without the user asking for it.
+            *token = Some(current);
+            return;
+        }
+        let Some(text) = clipboard::read_text() else {
+            // Another program held the clipboard for a moment. The change is
+            // read again on the next round instead of being lost.
+            tracing::warn!("clipboard could not be read, will retry");
+            return;
+        };
+        *token = Some(current);
+        if text.is_empty() || text.len() > clipboard::MAX_SHARED_TEXT {
+            return;
+        }
+        {
+            let mut shared = self.shared_clipboard.lock();
+            if shared.as_deref() == Some(text.as_str()) {
+                return;
+            }
+            *shared = Some(text.clone());
+        }
+        tracing::info!(length = text.len(), "clipboard changed, sharing the text");
+        self.broadcast_clipboard(&text);
     }
 
     /// Sends copied text to every peer that understands the message.

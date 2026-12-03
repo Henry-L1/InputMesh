@@ -69,6 +69,9 @@ mod imp {
         unsafe {
             let _pool = NSAutoreleasePool::new(nil);
             let pasteboard: id = msg_send![class!(NSPasteboard), generalPasteboard];
+            // The pasteboard has to be emptied before new content is put into
+            // it. Without that step the system refuses the write.
+            let _: isize = msg_send![pasteboard, clearContents];
             let kind = NSString::alloc(nil).init_str(STRING_TYPE);
             let value = NSString::alloc(nil).init_str(text);
             let written: bool = msg_send![pasteboard, setString: value forType: kind];
@@ -96,6 +99,12 @@ mod imp {
     /// Only one program at a time may hold the clipboard, so a copy in
     /// another window can block the access for a moment.
     const OPEN_ATTEMPTS: usize = 5;
+
+    /// The largest number of characters that is read from the clipboard.
+    ///
+    /// The data of the clipboard is not always terminated, so the scan needs
+    /// a limit to stay inside the memory of the program that copied it.
+    const MAX_CHARACTERS: usize = 1024 * 1024;
 
     /// Opens the clipboard and keeps it open for the given action.
     fn with_clipboard<T>(action: impl FnOnce() -> T) -> Option<T> {
@@ -137,7 +146,7 @@ mod imp {
                     }
                     let text = if format == CF_UNICODETEXT {
                         let mut length = 0usize;
-                        while *pointer.cast::<u16>().add(length) != 0 {
+                        while length < MAX_CHARACTERS && *pointer.cast::<u16>().add(length) != 0 {
                             length += 1;
                         }
                         String::from_utf16_lossy(slice::from_raw_parts(
@@ -146,7 +155,7 @@ mod imp {
                         ))
                     } else {
                         let mut length = 0usize;
-                        while *pointer.cast::<u8>().add(length) != 0 {
+                        while length < MAX_CHARACTERS && *pointer.cast::<u8>().add(length) != 0 {
                             length += 1;
                         }
                         String::from_utf8_lossy(slice::from_raw_parts(pointer.cast::<u8>(), length))
@@ -200,5 +209,24 @@ mod imp {
 
     pub fn write_text(_text: &str) -> Result<(), String> {
         Err("当前平台尚未实现剪贴板共享".into())
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    /// Writes a text into the pasteboard and reads it back.
+    ///
+    /// The clipboard of the user is restored afterwards, so that the test does
+    /// not disturb anything that was copied before.
+    #[test]
+    fn writes_and_reads_text() {
+        let before = super::read_text();
+        let text = "inputmesh-clipboard-test";
+        super::write_text(text).expect("the pasteboard accepts the text");
+        let read = super::read_text().expect("the pasteboard returns the text");
+        assert_eq!(read, text);
+        if let Some(before) = before {
+            let _ = super::write_text(&before);
+        }
     }
 }
