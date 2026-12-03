@@ -146,5 +146,7 @@ jobs:
             echo "The recorded checksums are already up to date."
           else
             git commit -m "chore(release): refresh $TAG checksums"
-            git push
+            # The checkout of the tag leaves the repository on a detached
+            # head, so the commit is pushed onto the default branch by hand.
+            git push origin "HEAD:${{ github.event.repository.default_branch }}"
           fi
