@@ -137,16 +137,24 @@ jobs:
       - name: Commit the refreshed manifest
         env:
           TAG: ${{ inputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # The tool of the tagged source wrote the manifest, but the commit
+          # belongs onto the default branch. The refreshed files are carried
+          # over to a branch that starts at the default branch.
+          workdir="$(mktemp -d)"
+          cp -r "releases/$TAG/." "$workdir/"
+          git fetch origin "$DEFAULT_BRANCH"
+          git checkout -B "refresh-$TAG" "origin/$DEFAULT_BRANCH"
+          mkdir -p "releases/$TAG"
+          cp -r "$workdir/." "releases/$TAG/"
           git add "releases/$TAG/"
           if git diff --cached --quiet; then
             echo "The recorded checksums are already up to date."
           else
             git commit -m "chore(release): refresh $TAG checksums"
-            # The checkout of the tag leaves the repository on a detached
-            # head, so the commit is pushed onto the default branch by hand.
-            git push origin "HEAD:${{ github.event.repository.default_branch }}"
+            git push origin "HEAD:$DEFAULT_BRANCH"
           fi
