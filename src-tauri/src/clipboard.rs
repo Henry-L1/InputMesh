@@ -13,7 +13,11 @@ pub fn change_token() -> Option<u64> {
 }
 
 /// Reads the plain text of the clipboard.
-pub fn read_text() -> Option<String> {
+///
+/// The result tells the two cases apart: `Ok(None)` means that the clipboard
+/// holds no text at all, while `Err` means that the clipboard could not be
+/// read at this moment and should be tried again later.
+pub fn read_text() -> Result<Option<String>, String> {
     imp::read_text()
 }
 
@@ -44,7 +48,7 @@ mod imp {
         }
     }
 
-    pub fn read_text() -> Option<String> {
+    pub fn read_text() -> Result<Option<String>, String> {
         // SAFETY: The autorelease pool keeps the temporary string objects
         // alive until the value has been copied into a Rust string.
         unsafe {
@@ -53,13 +57,13 @@ mod imp {
             let kind = NSString::alloc(nil).init_str(STRING_TYPE);
             let text: id = msg_send![pasteboard, stringForType: kind];
             if text == nil {
-                return None;
+                return Ok(None);
             }
             let value = text.UTF8String();
             if value.is_null() {
-                return None;
+                return Ok(None);
             }
-            Some(CStr::from_ptr(value).to_string_lossy().into_owned())
+            Ok(Some(CStr::from_ptr(value).to_string_lossy().into_owned()))
         }
     }
 
@@ -130,8 +134,8 @@ mod imp {
         (sequence != 0).then_some(u64::from(sequence))
     }
 
-    pub fn read_text() -> Option<String> {
-        with_clipboard(|| {
+    pub fn read_text() -> Result<Option<String>, String> {
+        let text = with_clipboard(|| {
             // SAFETY: The clipboard is open, so the data of the clipboard is
             // valid until it is closed again.
             unsafe {
@@ -166,8 +170,14 @@ mod imp {
                 }
                 None
             }
-        })
-        .flatten()
+        });
+        match text {
+            // The clipboard was opened: it either holds text or nothing that
+            // can be shared.
+            Some(text) => Ok(text),
+            // The clipboard could not be opened, another program holds it.
+            None => Err("无法访问系统剪贴板".into()),
+        }
     }
 
     pub fn write_text(text: &str) -> Result<(), String> {
@@ -203,8 +213,8 @@ mod imp {
         None
     }
 
-    pub fn read_text() -> Option<String> {
-        None
+    pub fn read_text() -> Result<Option<String>, String> {
+        Ok(None)
     }
 
     pub fn write_text(_text: &str) -> Result<(), String> {
@@ -223,9 +233,11 @@ mod tests {
         let before = super::read_text();
         let text = "inputmesh-clipboard-test";
         super::write_text(text).expect("the pasteboard accepts the text");
-        let read = super::read_text().expect("the pasteboard returns the text");
+        let read = super::read_text()
+            .expect("the pasteboard can be read")
+            .expect("the pasteboard returns the text");
         assert_eq!(read, text);
-        if let Some(before) = before {
+        if let Ok(Some(before)) = before {
             let _ = super::write_text(&before);
         }
     }

@@ -1295,13 +1295,21 @@ impl AppCore {
             *token = Some(current);
             return;
         }
-        let Some(text) = clipboard::read_text() else {
-            // Another program held the clipboard for a moment. The change is
-            // read again on the next round instead of being lost.
-            tracing::warn!("clipboard could not be read, will retry");
-            return;
+        let text = match clipboard::read_text() {
+            Ok(text) => text,
+            Err(error) => {
+                // Another program held the clipboard for a moment. The change
+                // is read again on the next round instead of being lost.
+                tracing::debug!(%error, "clipboard could not be read, will retry");
+                return;
+            }
         };
         *token = Some(current);
+        // A clipboard without text, for example with a picture, holds nothing
+        // that could be shared.
+        let Some(text) = text else {
+            return;
+        };
         if text.is_empty() || text.len() > clipboard::MAX_SHARED_TEXT {
             return;
         }
