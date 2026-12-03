@@ -174,6 +174,38 @@ If you only want to use a packaged application, download it from [GitHub Release
 
 Download only from this repository's Release page and verify the SHA-256 values. Unsigned installers may show an unknown-developer or security warning.
 
+### When macOS blocks the application on the first start
+
+The macOS build on the release page is signed ad-hoc and is not notarized by
+Apple. A program that is downloaded with a browser receives the quarantine
+attribute, so macOS refuses to open it and reports that the developer cannot
+be verified. This is the normal behaviour for every program that is not
+notarized; a program that was built on the computer itself has no such
+attribute and starts right away.
+
+There are three ways to open the downloaded application:
+
+1. Right-click the downloaded archive, choose “Open”, and confirm “Open” in the
+   dialog that follows.
+2. Remove the quarantine attribute and start the application:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/InputMesh.app
+   ```
+
+3. Install and start it from the terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine ~/Downloads/InputMesh-v0.1.9-macos-arm64.app.zip
+   unzip -q ~/Downloads/InputMesh-v0.1.9-macos-arm64.app.zip -d /tmp
+   cp -R /tmp/InputMesh.app /Applications/
+   open /Applications/InputMesh.app
+   ```
+
+The permissions still have to be granted in “System Settings → Privacy &amp;
+Security” (Accessibility and Input Monitoring). Once the application is signed
+with a developer certificate and notarized, this extra step disappears.
+
 ## Platform code and releases
 
 - Cross-platform protocol, networking, and control-ownership logic lives in `src-tauri/src`.

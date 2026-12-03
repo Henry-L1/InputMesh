@@ -14,7 +14,6 @@
 - 解决办法一：右键点开安装包选“打开”，然后在提示里再点一次“打开”。
 - 解决办法二：在终端里执行
   `xattr -dr com.apple.quarantine /Applications/InputMesh.app` 之后正常启动。
-- 解决办法三：用仓库里的安装脚本一步完成，它会去掉隔离标记、复制到
-  应用程序文件夹并启动：
-  `./tools/install-macos.sh ~/Downloads/InputMesh-v0.1.9-macos-arm64.app.zip`
+- 解决办法三：在终端里解压安装包、复制到应用程序文件夹再启动，README 里
+  有完整命令。
 - 换用开发者证书签名并公证之后，这一步就不再需要了。

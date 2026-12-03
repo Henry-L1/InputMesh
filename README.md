@@ -174,6 +174,35 @@ Rust 应用运行时
 
 请只从本仓库的 Release 页面下载并核对 SHA-256。未签名安装包可能显示未知开发者或安全警告。
 
+### macOS 第一次打开被拦下怎么办
+
+发布页里的 macOS 程序是自签名（ad-hoc）并且没有经过 Apple 公证的。用浏览器
+下载时，macOS 会给它加上隔离标记，于是第一次打开会提示“无法验证开发者”，
+直接双击是不行的。这是 macOS 对所有未公证程序的统一做法，与 InputMesh 本身
+无关；本机编译出来的程序没有这个标记，所以平时不会遇到。
+
+有三种办法：
+
+1. 右键点开下载的安装包，选“打开”，在接下来的提示里再点一次“打开”。
+2. 先去掉隔离标记再启动：
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/InputMesh.app
+   ```
+
+3. 在终端里把程序装好并启动：
+
+   ```bash
+   xattr -dr com.apple.quarantine ~/Downloads/InputMesh-v0.1.9-macos-arm64.app.zip
+   unzip -q ~/Downloads/InputMesh-v0.1.9-macos-arm64.app.zip -d /tmp
+   cp -R /tmp/InputMesh.app /Applications/
+   open /Applications/InputMesh.app
+   ```
+
+去掉隔离标记之后程序就能正常启动，权限仍需在“系统设置 → 隐私与安全性”里
+重新授予（辅助功能与输入监控）。用开发者证书签名并完成公证之后，这一步就
+不再需要了。
+
 ## 平台代码与发布
 
 - 跨平台协议、网络与控制权逻辑位于 `src-tauri/src`。
