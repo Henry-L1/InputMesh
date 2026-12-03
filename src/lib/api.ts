@@ -171,6 +171,7 @@ let demoSnapshot: AppSnapshot = {
     takeControlOnLocalInput: true,
     launchAtLogin: false,
     syncClipboard: true,
+    keyInputMode: "text",
   },
   logs: [
     {
