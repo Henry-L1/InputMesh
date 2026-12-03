@@ -156,5 +156,7 @@ jobs:
             echo "The recorded checksums are already up to date."
           else
             git commit -m "chore(release): refresh $TAG checksums"
-            git push origin "HEAD:$DEFAULT_BRANCH"
+            # The default branch is protected, so the refreshed record goes
+            # onto a branch that is merged by hand.
+            git push origin "HEAD:refs/heads/release/$TAG"
           fi

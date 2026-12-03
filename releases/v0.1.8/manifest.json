@@ -1,9 +1,30 @@
 {
   "schemaVersion": 1,
-  "status": "draft",
+  "status": "verified",
   "version": "0.1.8",
   "tag": "v0.1.8",
   "platforms": {
+    "macos": {
+      "architecture": "arm64",
+      "sourceDirectories": [
+        "src-tauri/vendor/rdev/src/macos",
+        "tools/macos"
+      ],
+      "assets": [
+        {
+          "name": "InputMesh-v0.1.8-macos-arm64.app.zip",
+          "sha256": "a8c3a1d2acf3c34a8030555e4722050c92ce1b4402c516dff69f4d0065d20715"
+        },
+        {
+          "name": "InputMesh-v0.1.8-macos-arm64.dmg",
+          "sha256": "2dfbdc35a43f01a11c051217726c054bd798bf77f27ff84a53ee6a831073c01e"
+        },
+        {
+          "name": "InputMesh-v0.1.8-macos-arm64.sha256",
+          "sha256": "b0c5e72d04aad48c624011eb10d9ab92ec616fc5fd228a51c638af3cfb82b351"
+        }
+      ]
+    },
     "windows": {
       "architecture": "x64",
       "sourceDirectories": [
@@ -13,28 +34,15 @@
       "assets": [
         {
           "name": "InputMesh-v0.1.8-windows-x64-setup.exe",
-          "sha256": null
+          "sha256": "6b5486735932d29414f677c7f592e69ab9eba6dcf7e6932c3e40930986f1ce2d"
         },
         {
           "name": "InputMesh-v0.1.8-windows-x64.msi",
-          "sha256": null
-        }
-      ]
-    },
-    "macos": {
-      "architecture": "arm64",
-      "sourceDirectories": [
-        "src-tauri/vendor/rdev/src/macos",
-        "tools/macos"
-      ],
-      "assets": [
-        {
-          "name": "InputMesh-v0.1.8-macos-arm64.dmg",
-          "sha256": null
+          "sha256": "8d62c2ac43032c3766e79ae974c6fe34ad215c86f5f610354ef4796070744a7a"
         },
         {
-          "name": "InputMesh-v0.1.8-macos-arm64.app.zip",
-          "sha256": null
+          "name": "InputMesh-v0.1.8-windows-x64.sha256",
+          "sha256": "c96888d16ad84b8731090364cc29439b383b744465d5c6c3973f58e2ecdd6919"
         }
       ]
     }
