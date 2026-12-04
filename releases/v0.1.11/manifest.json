@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "status": "draft",
+  "status": "verified",
   "version": "0.1.11",
   "tag": "v0.1.11",
   "platforms": {
@@ -13,15 +13,15 @@
       "assets": [
         {
           "name": "InputMesh-v0.1.11-macos-arm64.app.zip",
-          "sha256": null
+          "sha256": "a6ca330f1ec8d195d40a7572aafc143d20b087bcdfc8b6cc55c6d139a66bbf8d"
         },
         {
           "name": "InputMesh-v0.1.11-macos-arm64.dmg",
-          "sha256": null
+          "sha256": "5f9c73cc5d619d00a18b3ac4d84c60cd6942d73d3ee8e91f7a1d16477a0e1e64"
         },
         {
           "name": "InputMesh-v0.1.11-macos-arm64.sha256",
-          "sha256": null
+          "sha256": "f9caa76514c0687dab37b0912dc8040bf403bfc9955fc7632795b8aeba2fe691"
         }
       ]
     },
@@ -34,15 +34,15 @@
       "assets": [
         {
           "name": "InputMesh-v0.1.11-windows-x64-setup.exe",
-          "sha256": null
+          "sha256": "c79199e25d547983c5162f1fc7e47755269b0d695abdc2749a96256c638dd0a0"
         },
         {
           "name": "InputMesh-v0.1.11-windows-x64.msi",
-          "sha256": null
+          "sha256": "1b599e5405eee3579dafa006f6d77e8bb717280f8badf34174a188aad8d8b6a0"
         },
         {
           "name": "InputMesh-v0.1.11-windows-x64.sha256",
-          "sha256": null
+          "sha256": "ef53d2aa8788bb71cd01f80f3cc69e59d7a7448f52f435283560cbcafa143fb7"
         }
       ]
     }
