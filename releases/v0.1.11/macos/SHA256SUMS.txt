@@ -1,0 +1,3 @@
+a6ca330f1ec8d195d40a7572aafc143d20b087bcdfc8b6cc55c6d139a66bbf8d  InputMesh-v0.1.11-macos-arm64.app.zip
+5f9c73cc5d619d00a18b3ac4d84c60cd6942d73d3ee8e91f7a1d16477a0e1e64  InputMesh-v0.1.11-macos-arm64.dmg
+f9caa76514c0687dab37b0912dc8040bf403bfc9955fc7632795b8aeba2fe691  InputMesh-v0.1.11-macos-arm64.sha256
