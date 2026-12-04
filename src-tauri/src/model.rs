@@ -209,7 +209,10 @@ pub enum KeyInputMode {
 
 impl Default for KeyInputMode {
     fn default() -> Self {
-        KeyInputMode::Text
+        // The input method of the other computer should compose the text.
+        // The other way round only sends the finished characters, which
+        // makes it impossible to type Chinese on the other computer.
+        KeyInputMode::Raw
     }
 }
 

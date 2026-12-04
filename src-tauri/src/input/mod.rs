@@ -12,6 +12,18 @@ use serde::{Deserialize, Serialize};
 
 const EXPECTED_EVENT_TTL: Duration = Duration::from_millis(250);
 
+/// How often the pointer of the remote computer moves one step towards the
+/// position that the network reported.
+const POINTER_SMOOTH_INTERVAL: Duration = Duration::from_millis(8);
+/// The part of the remaining distance that a single step covers.
+const POINTER_SMOOTH_FACTOR: f64 = 0.5;
+/// The largest distance that a single step may cover.
+const POINTER_SMOOTH_MAX_STEP: f64 = 80.0;
+/// A distance that is larger than this is covered at once. A jump of this
+/// size is not the result of a slow packet but of a pointer that was moved
+/// to another screen.
+const POINTER_SMOOTH_JUMP: f64 = 240.0;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum NativeInputEvent {
@@ -67,6 +79,24 @@ pub struct InputBridge {
     /// merge them, and the pointer on the other computer then moves in
     /// jumps.
     tap_timing: Mutex<TapTiming>,
+    /// Follows the pointer position that the other computer reported.
+    pointer_smoother: Mutex<PointerSmoother>,
+}
+
+/// The state of the pointer that follows the other computer.
+///
+/// The two computers are seldom connected by a wire. One packet that arrives
+/// late makes the pointer jump, and the cursor of the user stutters. The
+/// smoother walks towards the reported position in small steps, which lets
+/// the following packets hide the delay of a single one.
+#[derive(Debug, Default)]
+struct PointerSmoother {
+    /// The place where the pointer is right now.
+    current: Option<(f64, f64)>,
+    /// The place that the other computer reported last.
+    target: Option<(f64, f64)>,
+    /// True while the pointer already stands on the reported position.
+    settled: bool,
 }
 
 #[derive(Debug, Default)]
@@ -118,7 +148,7 @@ impl TapTiming {
 
 impl InputBridge {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self {
+        let bridge = Arc::new(Self {
             enabled: AtomicBool::new(false),
             installed: AtomicBool::new(false),
             #[cfg(target_os = "macos")]
@@ -126,7 +156,109 @@ impl InputBridge {
             injected_events: Mutex::new(VecDeque::new()),
             character_keys: Mutex::new(HashSet::new()),
             tap_timing: Mutex::new(TapTiming::default()),
-        })
+            pointer_smoother: Mutex::new(PointerSmoother::default()),
+        });
+        bridge.start_pointer_smoother();
+        bridge
+    }
+
+    /// Moves the pointer of the remote computer in small steps towards the
+    /// position that the network reported.
+    fn start_pointer_smoother(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("inputmesh-pointer-smoother".into())
+            .spawn(move || {
+                while let Some(bridge) = weak.upgrade() {
+                    std::thread::sleep(POINTER_SMOOTH_INTERVAL);
+                    bridge.step_pointer();
+                }
+            });
+    }
+
+    /// Moves the pointer one step towards the reported position.
+    fn step_pointer(&self) {
+        let Some(next) = self.next_pointer_step() else {
+            return;
+        };
+        self.inject_pointer_now(next.0, next.1);
+    }
+
+    /// Calculates the place where the pointer goes next.
+    fn next_pointer_step(&self) -> Option<(f64, f64)> {
+        let mut smoother = self.pointer_smoother.lock();
+        let target = smoother.target?;
+        if smoother.settled {
+            return None;
+        }
+        let Some(current) = smoother.current else {
+            // The first position after the start has no predecessor, so the
+            // pointer goes there at once.
+            smoother.current = Some(target);
+            smoother.settled = true;
+            return Some(target);
+        };
+        let delta_x = target.0 - current.0;
+        let delta_y = target.1 - current.1;
+        let distance = (delta_x * delta_x + delta_y * delta_y).sqrt();
+        if distance < 0.5 {
+            smoother.current = Some(target);
+            smoother.settled = true;
+            return Some(target);
+        }
+        let scale = if distance > POINTER_SMOOTH_JUMP {
+            1.0
+        } else {
+            (distance * POINTER_SMOOTH_FACTOR).min(POINTER_SMOOTH_MAX_STEP) / distance
+        };
+        let next = (current.0 + delta_x * scale, current.1 + delta_y * scale);
+        smoother.current = Some(next);
+        if (next.0 - target.0).abs() < 0.5 && (next.1 - target.1).abs() < 0.5 {
+            smoother.settled = true;
+        }
+        Some(next)
+    }
+
+    /// Puts the pointer onto the reported position at once.
+    ///
+    /// A button or a wheel must act on the place that the user sees, so the
+    /// remaining distance is covered before the event is sent.
+    fn flush_pointer(&self) {
+        let target = {
+            let mut smoother = self.pointer_smoother.lock();
+            match smoother.target {
+                Some(target) => {
+                    smoother.current = Some(target);
+                    smoother.settled = true;
+                    Some(target)
+                }
+                None => None,
+            }
+        };
+        if let Some(target) = target {
+            self.inject_pointer_now(target.0, target.1);
+        }
+    }
+
+    /// Sends a pointer position to the system without the smoother.
+    fn inject_pointer_now(&self, x: f64, y: f64) {
+        let event = NativeInputEvent::PointerMoved {
+            x,
+            y,
+            delta_x: None,
+            delta_y: None,
+        };
+        {
+            let mut expected = self.injected_events.lock();
+            prune_expected(&mut expected);
+            expected.push_back((Instant::now(), event.clone()));
+        }
+        let Some(rdev_event) = to_rdev(&event) else {
+            return;
+        };
+        if let Err(error) = rdev::simulate(&rdev_event) {
+            tracing::warn!(?error, "could not move the pointer");
+        }
     }
 
     pub fn set_enabled(&self, enabled: bool) {
@@ -261,6 +393,26 @@ impl InputBridge {
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn inject(&self, event: NativeInputEvent) -> Result<(), String> {
+        match &event {
+            NativeInputEvent::PointerMoved { x, y, .. } => {
+                // The pointer follows the other computer in small steps, so a
+                // packet that arrives late does not move it in one jump.
+                let mut smoother = self.pointer_smoother.lock();
+                let moved = smoother.current.is_none_or(|current| {
+                    (current.0 - *x).abs() > 0.5 || (current.1 - *y).abs() > 0.5
+                });
+                if moved {
+                    smoother.settled = false;
+                }
+                smoother.target = Some((*x, *y));
+                return Ok(());
+            }
+            NativeInputEvent::PointerButton { .. } | NativeInputEvent::Wheel { .. } => {
+                // The button has to act on the place that the user sees.
+                self.flush_pointer();
+            }
+            NativeInputEvent::Key { .. } => {}
+        }
         if let NativeInputEvent::Key {
             code,
             pressed,

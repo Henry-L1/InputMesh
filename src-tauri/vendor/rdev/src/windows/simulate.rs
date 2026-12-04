@@ -1,6 +1,7 @@
 use crate::rdev::{Button, EventType, Key, SimulateError};
 use crate::windows::common::INPUTMESH_EXTRA_INFO;
 use crate::windows::keycodes::code_from_key;
+use crate::windows::scancodes::scan_from_key;
 use std::convert::TryFrom;
 use std::mem::size_of;
 use winapi::ctypes::{c_int, c_short};
@@ -16,6 +17,11 @@ use winapi::um::winuser::{
 };
 /// Not defined in win32 but define here for clarity
 static KEYEVENTF_KEYDOWN: DWORD = 0;
+/// Marks a key stroke that carries a hardware scan code instead of a virtual
+/// key. The input method framework of Windows only sees such a key stroke as
+/// a real key press.
+static KEYEVENTF_EXTENDEDKEY: DWORD = 0x0001;
+static KEYEVENTF_SCANCODE: DWORD = 0x0008;
 /// Sends a character directly instead of a virtual key code. The character
 /// reaches the focused window without the active input method seeing it.
 static KEYEVENTF_UNICODE: DWORD = 0x0004;
@@ -77,15 +83,43 @@ fn sim_keyboard_event(flags: DWORD, vk: WORD, scan: WORD) -> Result<(), Simulate
     }
 }
 
+/// Sends a key stroke that carries the hardware scan code of the key.
+///
+/// The virtual key is left empty on purpose: Windows derives the virtual key
+/// from the scan code and the active keyboard layout, exactly as it does for
+/// a real keyboard. The input method framework only reacts to a key stroke
+/// that arrives in this form, so a shortcut such as Ctrl+Space reaches the
+/// Microsoft IME.
+fn sim_scancode_event(scan: WORD, extended: bool, up: bool) -> Result<(), SimulateError> {
+    let mut flags = KEYEVENTF_SCANCODE;
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    sim_keyboard_event(flags, 0, scan)
+}
+
 pub fn simulate(event_type: &EventType) -> Result<(), SimulateError> {
     match event_type {
         EventType::KeyPress(key) => {
-            let code = code_from_key(*key).ok_or(SimulateError)?;
-            sim_keyboard_event(KEYEVENTF_KEYDOWN, code, 0)
+            match scan_from_key(*key) {
+                Some((scan, extended)) => sim_scancode_event(scan, extended, false),
+                None => {
+                    let code = code_from_key(*key).ok_or(SimulateError)?;
+                    sim_keyboard_event(KEYEVENTF_KEYDOWN, code, 0)
+                }
+            }
         }
         EventType::KeyRelease(key) => {
-            let code = code_from_key(*key).ok_or(SimulateError)?;
-            sim_keyboard_event(KEYEVENTF_KEYUP, code, 0)
+            match scan_from_key(*key) {
+                Some((scan, extended)) => sim_scancode_event(scan, extended, true),
+                None => {
+                    let code = code_from_key(*key).ok_or(SimulateError)?;
+                    sim_keyboard_event(KEYEVENTF_KEYUP, code, 0)
+                }
+            }
         }
         EventType::ButtonPress(button) => match button {
             Button::Left => sim_mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0),
