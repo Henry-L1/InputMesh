@@ -7,6 +7,7 @@ mod grab;
 mod keyboard;
 mod keycodes;
 mod listen;
+mod scancodes;
 mod simulate;
 
 pub use crate::windows::display::display_size;
