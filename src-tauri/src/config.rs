@@ -608,6 +608,20 @@ mod tests {
     }
 
     #[test]
+    fn a_configuration_of_an_older_release_still_loads() {
+        // Releases up to v0.1.11 stored the keyboard input mode. The setting
+        // is gone, so an upgraded installation has to load its old file and
+        // has to lose the obsolete entry on the next save.
+        let mut value = serde_json::to_value(valid_config()).unwrap();
+        value["settings"]["keyInputMode"] = Value::String("text".into());
+        let decoded: AppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.settings, valid_config().settings);
+
+        let saved = serde_json::to_value(&decoded).unwrap();
+        assert!(saved["settings"].get("keyInputMode").is_none());
+    }
+
+    #[test]
     fn key_decoder_accepts_uppercase_but_rejects_wrong_length_and_characters() {
         let mut value = serde_json::to_value(valid_config()).unwrap();
         value["noiseStaticPrivateKey"] = Value::String(
