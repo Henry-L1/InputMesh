@@ -25,8 +25,8 @@ use crate::{
         open_permission_settings as open_native_permission_settings, query_permission,
     },
     model::{
-        ActivityLog, AppSnapshot, DeviceId, DeviceInfo, ElevationState, KeyInputMode, LogLevel,
-        OsKind, PeerInfo, PeerStatus, PermissionState, ScreenInfo, ServiceStatus, SharingSettings,
+        ActivityLog, AppSnapshot, DeviceId, DeviceInfo, ElevationState, LogLevel, OsKind, PeerInfo,
+        PeerStatus, PermissionState, ScreenInfo, ServiceStatus, SharingSettings,
     },
     network::{ConnectionMetadata, LocalNode, NetworkEvent, NetworkService},
     protocol::{
@@ -1192,7 +1192,6 @@ impl AppCore {
                 NativeInputEvent::Key {
                     code: name,
                     pressed: key.state == KeyState::Pressed,
-                    character: key.character.clone(),
                 }
             }
         };
@@ -1386,7 +1385,6 @@ impl AppCore {
         let take_control_on_local_input = self.snapshot.read().settings.take_control_on_local_input;
         let pointer_can_reclaim =
             take_control_on_local_input || matches!(&event, NativeInputEvent::PointerMoved { .. });
-        let mode = self.snapshot.read().settings.key_input_mode;
         let takeover_pointer = self.local_pointer_for_input(&event, local_id);
         let (claim, releases, claimed_screen_id) = {
             let mut control = self.control.lock();
@@ -1780,8 +1778,7 @@ impl AppCore {
                     update_pressed_keys_for_wire(&other, &mut control.pressed_hid);
                     return false;
                 }
-                let Some(input_event) = native_to_wire(other, &mut control.pressed_hid, mode)
-                else {
+                let Some(input_event) = native_to_wire(other, &mut control.pressed_hid) else {
                     return false;
                 };
                 // A click uses the place where the pointer stands on the
@@ -1851,7 +1848,6 @@ impl AppCore {
     /// physical key, remote target means send the key directly to that screen's
     /// owner. This allows both computers' keyboards to work simultaneously.
     fn handle_local_keyboard(&self, event: NativeInputEvent, local_id: DeviceId) -> bool {
-        let mode = self.snapshot.read().settings.key_input_mode;
         let mut control = self.control.lock();
         let Some(screen_id) = control
             .pointer
@@ -1867,7 +1863,7 @@ impl AppCore {
             update_pressed_keys_for_wire(&event, &mut control.pressed_hid);
             return false;
         }
-        let Some(input_event) = native_to_wire(event, &mut control.pressed_hid, mode) else {
+        let Some(input_event) = native_to_wire(event, &mut control.pressed_hid) else {
             return false;
         };
         let message = WireMessage::new(Message::KeyboardInput(KeyboardInput {
@@ -2689,7 +2685,6 @@ fn drain_remote_releases(control: &mut ControlState) -> Vec<NativeInputEvent> {
             .map(|code| NativeInputEvent::Key {
                 code,
                 pressed: false,
-                character: None,
             }),
     );
     releases.extend(control.remote_pressed_buttons.drain().map(|button| {
@@ -2769,11 +2764,7 @@ fn next_claim_generation(current: u64) -> u64 {
     current.saturating_add(1).max(unix_millis())
 }
 
-fn native_to_wire(
-    event: NativeInputEvent,
-    pressed_hid: &mut HashSet<u16>,
-    mode: KeyInputMode,
-) -> Option<InputEvent> {
+fn native_to_wire(event: NativeInputEvent, pressed_hid: &mut HashSet<u16>) -> Option<InputEvent> {
     match event {
         NativeInputEvent::PointerMoved { .. } => None,
         NativeInputEvent::PointerButton { button, pressed } => {
@@ -2801,11 +2792,7 @@ fn native_to_wire(
                 WheelUnit::Lines
             },
         })),
-        NativeInputEvent::Key {
-            code,
-            pressed,
-            character,
-        } => {
+        NativeInputEvent::Key { code, pressed } => {
             let usage = key_name_to_hid(&code)?;
             let repeat = if pressed {
                 !pressed_hid.insert(usage)
@@ -2813,16 +2800,10 @@ fn native_to_wire(
                 pressed_hid.remove(&usage);
                 false
             };
-            // A character is only replayed when no shortcut modifier is held
-            // and the keys are not sent as they are. Ctrl and Command
-            // combinations are handled by the receiving application from the
-            // key code itself.
-            let character = character
-                .as_ref()
-                .filter(|_| pressed)
-                .filter(|_| mode == KeyInputMode::Text)
-                .filter(|_| !shortcut_modifier_pressed(pressed_hid))
-                .cloned();
+            // The key travels as its physical usage. The input method of the
+            // other computer receives the key stroke and composes the text,
+            // which is what makes it possible to switch and use the input
+            // method of the other computer.
             Some(InputEvent::Key(KeyInput {
                 code: CanonicalKeyCode::Hid(HidKeyCode {
                     usage_page: 0x07,
@@ -2835,7 +2816,6 @@ fn native_to_wire(
                 },
                 repeat,
                 modifiers: modifiers_from_pressed(pressed_hid),
-                character,
             }))
         }
     }
@@ -2854,7 +2834,6 @@ fn key_input_to_native(key: KeyInput) -> Option<NativeInputEvent> {
     Some(NativeInputEvent::Key {
         code: name,
         pressed: key.state == KeyState::Pressed,
-        character: key.character.clone(),
     })
 }
 
@@ -2878,22 +2857,6 @@ fn modifiers_from_pressed(pressed: &HashSet<u16>) -> KeyModifiers {
         meta: pressed.contains(&0xe3) || pressed.contains(&0xe7),
         caps_lock: pressed.contains(&0x39),
     }
-}
-
-/// Reports whether a shortcut modifier is held down.
-///
-/// A key combination such as Ctrl+C has to reach the receiving application
-/// as a key stroke, because the application decides what the combination
-/// means. Only plain text is replayed as an explicit character.
-fn shortcut_modifier_pressed(pressed: &HashSet<u16>) -> bool {
-    const CONTROL: [u16; 2] = [0xe0, 0xe4];
-    const ALT: [u16; 2] = [0xe2, 0xe6];
-    const META: [u16; 2] = [0xe3, 0xe7];
-    CONTROL
-        .iter()
-        .chain(ALT.iter())
-        .chain(META.iter())
-        .any(|usage| pressed.contains(usage))
 }
 
 fn validate_settings(_settings: &SharingSettings) -> Result<(), String> {
@@ -2922,25 +2885,26 @@ mod tests {
     }
 
     #[test]
-    fn a_shortcut_reaches_the_other_computer_as_a_key_stroke() {
+    fn a_shortcut_reaches_the_other_computer_as_key_strokes() {
         // Control and space switch the input method on the other computer.
-        // The space therefore has to arrive as a key and not as a text, or
-        // the input method of the other computer never sees the shortcut.
+        // Both keys therefore have to arrive as key strokes, or the input
+        // method of the other computer never sees the shortcut.
         let mut pressed = HashSet::new();
         let control = native_to_wire(
             NativeInputEvent::Key {
                 code: "ControlLeft".into(),
                 pressed: true,
-                character: None,
             },
             &mut pressed,
-            KeyInputMode::Text,
         )
         .expect("the control key is part of the keyboard");
         assert!(matches!(
             control,
             InputEvent::Key(KeyInput {
-                character: None,
+                code: CanonicalKeyCode::Hid(HidKeyCode {
+                    usage_page: 0x07,
+                    usage: 0xe0
+                }),
                 ..
             })
         ));
@@ -2949,48 +2913,24 @@ mod tests {
             NativeInputEvent::Key {
                 code: "Space".into(),
                 pressed: true,
-                character: Some(" ".into()),
             },
             &mut pressed,
-            KeyInputMode::Text,
         )
         .expect("the space key is part of the keyboard");
-        assert!(
-            matches!(
-                space,
-                InputEvent::Key(KeyInput {
-                    character: None,
-                    ..
-                })
-            ),
-            "the space of the shortcut must not be sent as text"
-        );
-    }
-
-    #[test]
-    fn plain_text_keeps_its_character() {
-        let mut pressed = HashSet::new();
-        let letter = native_to_wire(
-            NativeInputEvent::Key {
-                code: "KeyA".into(),
-                pressed: true,
-                character: Some("a".into()),
-            },
-            &mut pressed,
-            KeyInputMode::Text,
-        )
-        .expect("the letter key is part of the keyboard");
         assert!(matches!(
-            letter,
+            space,
             InputEvent::Key(KeyInput {
-                character: Some(character),
+                code: CanonicalKeyCode::Hid(HidKeyCode {
+                    usage_page: 0x07,
+                    usage: 0x2c
+                }),
                 ..
-            }) if character == "a"
+            })
         ));
     }
 
     #[test]
-    fn raw_keys_let_the_other_computer_compose() {
+    fn keys_are_sent_as_physical_usages() {
         // The keys are sent as they are, so that the input method of the
         // other computer receives them and can compose the text. That is
         // what makes it possible to switch and use the input method of the
@@ -3000,16 +2940,17 @@ mod tests {
             NativeInputEvent::Key {
                 code: "KeyA".into(),
                 pressed: true,
-                character: Some("a".into()),
             },
             &mut pressed,
-            KeyInputMode::Raw,
         )
         .expect("the letter key is part of the keyboard");
         assert!(matches!(
             letter,
             InputEvent::Key(KeyInput {
-                character: None,
+                code: CanonicalKeyCode::Hid(HidKeyCode {
+                    usage_page: 0x07,
+                    usage: 0x04
+                }),
                 ..
             })
         ));
@@ -3070,19 +3011,15 @@ mod tests {
             NativeInputEvent::Key {
                 code: "KeyA".into(),
                 pressed: true,
-                character: None,
             },
             &mut pressed,
-            KeyInputMode::Text,
         );
         let second = native_to_wire(
             NativeInputEvent::Key {
                 code: "KeyA".into(),
                 pressed: true,
-                character: None,
             },
             &mut pressed,
-            KeyInputMode::Text,
         );
         assert!(matches!(
             first,
@@ -3104,51 +3041,11 @@ mod tests {
             state: KeyState::Pressed,
             repeat: false,
             modifiers: KeyModifiers::default(),
-            character: None,
         };
         let native = key_input_to_native(key).unwrap();
         assert!(matches!(
             native,
             NativeInputEvent::Key { code, pressed: true, .. } if code == "KeyA"
-        ));
-    }
-
-    #[test]
-    fn typed_characters_are_shared_but_shortcuts_stay_key_presses() {
-        let mut pressed = HashSet::new();
-        let plain = native_to_wire(
-            NativeInputEvent::Key {
-                code: "KeyA".into(),
-                pressed: true,
-                character: Some("a".into()),
-            },
-            &mut pressed,
-            KeyInputMode::Text,
-        );
-        assert!(matches!(
-            plain,
-            Some(InputEvent::Key(KeyInput {
-                character: Some(character),
-                ..
-            })) if character == "a"
-        ));
-
-        let mut with_control = HashSet::from([0xe0]);
-        let shortcut = native_to_wire(
-            NativeInputEvent::Key {
-                code: "KeyC".into(),
-                pressed: true,
-                character: Some("c".into()),
-            },
-            &mut with_control,
-            KeyInputMode::Text,
-        );
-        assert!(matches!(
-            shortcut,
-            Some(InputEvent::Key(KeyInput {
-                character: None,
-                ..
-            }))
         ));
     }
 
@@ -3202,7 +3099,6 @@ mod tests {
                 delta_y: 1,
             },
             &mut HashSet::new(),
-            KeyInputMode::Text,
         );
         let expected = if cfg!(target_os = "macos") {
             WheelUnit::Pixels

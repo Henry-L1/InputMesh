@@ -12,7 +12,6 @@ const DEFAULT_SETTINGS: SharingSettings = {
   takeControlOnLocalInput: true,
   launchAtLogin: false,
   syncClipboard: true,
-  keyInputMode: "raw",
 };
 
 export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
@@ -66,26 +65,6 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
             label="本机鼠标优先"
             onChange={(checked) =>
               setDraft((current) => ({ ...current, takeControlOnLocalInput: checked }))
-            }
-          />
-        </div>
-        <div className="toggle-setting">
-          <div>
-            <strong>由对方电脑的输入法组字</strong>
-            <p>
-              打开后按键原样送到对方电脑，由对方电脑的输入法自己组字，这样才
-              能切换和使用对方电脑上的输入法。关闭时本机输入法组好的文字会直接
-              送过去，对面的输入法看不到按键，因此在对面上无法输入中文。
-            </p>
-          </div>
-          <Toggle
-            checked={draft.keyInputMode === "raw"}
-            label="由对方电脑的输入法组字"
-            onChange={(checked) =>
-              setDraft((current) => ({
-                ...current,
-                keyInputMode: checked ? "raw" : "text",
-              }))
             }
           />
         </div>

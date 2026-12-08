@@ -46,11 +46,6 @@ pub enum NativeInputEvent {
     Key {
         code: String,
         pressed: bool,
-        /// The character that the key produced on the sending computer. It is
-        /// replayed as an explicit character so that the input method of the
-        /// receiving computer cannot turn the key stroke into a composition.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        character: Option<String>,
     },
 }
 
@@ -69,10 +64,6 @@ pub struct InputBridge {
     #[cfg(target_os = "macos")]
     cursor_hidden: AtomicBool,
     injected_events: Mutex<VecDeque<(Instant, NativeInputEvent)>>,
-    /// Keys whose press was injected together with its character. Such a
-    /// press already carries its own release, so the separate release event
-    /// of the peer is dropped.
-    character_keys: Mutex<HashSet<String>>,
     /// How long the handling of a captured event took. The numbers show
     /// whether the system keeps up with the mouse: a handler that needs
     /// longer than the interval between two mouse events makes the system
@@ -154,7 +145,6 @@ impl InputBridge {
             #[cfg(target_os = "macos")]
             cursor_hidden: AtomicBool::new(false),
             injected_events: Mutex::new(VecDeque::new()),
-            character_keys: Mutex::new(HashSet::new()),
             tap_timing: Mutex::new(TapTiming::default()),
             pointer_smoother: Mutex::new(PointerSmoother::default()),
         });
@@ -326,18 +316,8 @@ impl InputBridge {
                         return Some(event);
                     };
 
-                    if let NativeInputEvent::Key {
-                        code,
-                        pressed,
-                        character,
-                    } = &native
-                    {
-                        tracing::debug!(
-                            %code,
-                            %pressed,
-                            character = character.as_deref().unwrap_or_default(),
-                            "captured key"
-                        );
+                    if let NativeInputEvent::Key { code, pressed } = &native {
+                        tracing::debug!(%code, %pressed, "captured key");
                     }
 
                     if callback_bridge.consume_injected(&native) {
@@ -413,44 +393,10 @@ impl InputBridge {
             }
             NativeInputEvent::Key { .. } => {}
         }
-        if let NativeInputEvent::Key {
-            code,
-            pressed,
-            character,
-        } = &event
-        {
-            if *pressed {
-                if let Some(character) = character.as_ref().filter(|text| replays_as_text(text)) {
-                    let Some(key) = rdev_key(code) else {
-                        return Err("unsupported key".into());
-                    };
-                    // The character travels with the key stroke. Windows and
-                    // macOS deliver it to the focused window without the local
-                    // input method interpreting the stroke, which is what
-                    // makes a Chinese or Japanese keyboard layout usable on
-                    // the other computer.
-                    rdev::simulate_key_with_text(key, character.as_str())
-                        .map_err(|error| format!("input injection failed: {error:?}"))?;
-                    self.character_keys.lock().insert(code.clone());
-                    tracing::debug!(%code, %character, "injected key as text");
-                    return Ok(());
-                }
-            } else {
-                // A press that was delivered as a character released itself,
-                // so the separate release of the peer is dropped.
-                let mut keys = self.character_keys.lock();
-                if keys.remove(code) {
-                    return Ok(());
-                }
-            }
-        }
-        if let NativeInputEvent::Key {
-            code,
-            pressed,
-            character,
-        } = &event
-        {
-            tracing::debug!(%code, %pressed, character = character.as_deref().unwrap_or_default(), "injected key");
+        // The key is injected as a physical key stroke, so the input method
+        // of this computer receives it and can compose the text.
+        if let NativeInputEvent::Key { code, pressed } = &event {
+            tracing::debug!(%code, %pressed, "injected key");
         }
         let Some(rdev_event) = to_rdev(&event) else {
             return Err("unsupported input event".into());
@@ -558,31 +504,12 @@ fn from_rdev(event: &rdev::Event) -> Option<NativeInputEvent> {
         EventType::KeyPress(key) => Some(NativeInputEvent::Key {
             code: enum_name(key)?,
             pressed: true,
-            character: event.character.clone(),
         }),
         EventType::KeyRelease(key) => Some(NativeInputEvent::Key {
             code: enum_name(key)?,
             pressed: false,
-            character: event.character.clone(),
         }),
     }
-}
-
-/// Parses a key name back into the platform key type.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn rdev_key(code: &str) -> Option<rdev::Key> {
-    serde_json::from_value(serde_json::Value::String(code.to_string())).ok()
-}
-
-/// Decides whether a character may be replayed as text.
-///
-/// Printable characters are sent as text, so that the input method of the
-/// other computer does not compose them again. Control characters such as the
-/// backspace or the return are sent as the physical key instead: a control
-/// character that arrives without its key code is ignored by many windows.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-fn replays_as_text(character: &str) -> bool {
-    !character.is_empty() && !character.chars().any(char::is_control)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -864,7 +791,7 @@ pub fn hid_to_key_name(usage: u16) -> Option<String> {
 mod tests {
     use super::{
         NativeInputEvent, events_match, hid_to_key_name, is_emergency_release, key_name_to_hid,
-        replays_as_text, update_pressed_keys,
+        update_pressed_keys,
     };
     use std::collections::HashSet;
 
@@ -893,7 +820,6 @@ mod tests {
             &NativeInputEvent::Key {
                 code: "ControlLeft".into(),
                 pressed: true,
-                character: None,
             },
             &mut keys,
         );
@@ -901,31 +827,14 @@ mod tests {
             &NativeInputEvent::Key {
                 code: "Alt".into(),
                 pressed: true,
-                character: None,
             },
             &mut keys,
         );
         let escape = NativeInputEvent::Key {
             code: "Escape".into(),
             pressed: true,
-            character: None,
         };
         assert!(is_emergency_release(&escape, &keys));
-    }
-
-    #[test]
-    fn printable_characters_are_replayed_as_text() {
-        assert!(replays_as_text("a"));
-        assert!(replays_as_text("你"));
-        assert!(replays_as_text(" "));
-    }
-
-    #[test]
-    fn control_characters_use_the_physical_key() {
-        assert!(!replays_as_text("\u{8}"));
-        assert!(!replays_as_text("\r"));
-        assert!(!replays_as_text("\t"));
-        assert!(!replays_as_text(""));
     }
 
     #[test]

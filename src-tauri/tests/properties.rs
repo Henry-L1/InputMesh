@@ -209,7 +209,6 @@ proptest! {
                 state: if pressed { KeyState::Pressed } else { KeyState::Released },
                 repeat,
                 modifiers: KeyModifiers::default(),
-                character: None,
             },
         }));
         let encoded = message.to_json_vec().expect("valid message encodes");
