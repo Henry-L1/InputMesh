@@ -1,6 +1,6 @@
 [package]
 name = "inputmesh"
-version = "0.1.11"
+version = "0.1.12"
 description = "Secure peer-to-peer keyboard and mouse sharing for Windows and macOS"
 authors = ["InputMesh contributors"]
 edition = "2024"
@@ -26,7 +26,7 @@ hostname = "0.4.2"
 mdns-sd = "0.21.1"
 parking_lot = "0.12.5"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 sha2 = "0.10.9"
 snow = "0.10.0"
 # `tray-icon` is reserved for the 0.2 milestone (a resident tray icon). No

@@ -359,11 +359,6 @@ pub struct KeyInput {
     pub repeat: bool,
     #[serde(default)]
     pub modifiers: KeyModifiers,
-    /// The character that the key produced on the sending computer. The
-    /// receiving computer replays it as an explicit character so that its own
-    /// input method does not turn the key stroke into a composition.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -515,7 +510,6 @@ mod tests {
                     shift: true,
                     ..KeyModifiers::default()
                 },
-                character: Some("A".into()),
             }),
         }));
 
@@ -583,7 +577,6 @@ mod tests {
                 state: KeyState::Pressed,
                 repeat: false,
                 modifiers: KeyModifiers::default(),
-                character: None,
             },
         }));
         let encoded = message.to_json_vec().unwrap();

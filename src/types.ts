@@ -52,7 +52,6 @@ export interface SharingSettings {
   takeControlOnLocalInput: boolean;
   launchAtLogin: boolean;
   syncClipboard: boolean;
-  keyInputMode: "text" | "raw";
 }
 
 export interface ActivityLog {
